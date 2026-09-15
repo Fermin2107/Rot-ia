@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 import { TIPOS_PASTO_OPTIONS, EVENTO_TIPOS, PARCELAS_MIN, PARCELAS_MAX } from "../constants";
-import { sugerirProximaParcela } from "../utils/motorParcelas";
+import { sugerirProximaParcela, sugerirNParcelasOptimo } from "../utils/motorParcelas";
 import { leafletRingAreaHectares } from "../utils/geo";
+import { estimarBiomasaKgMsHa } from "../utils/motorBiomasa";
+import { demandaDiariaKgMs } from "../utils/motorBalance";
 import {
   labelTipoPasto,
   isKnownTipoPastoId,
@@ -412,8 +414,20 @@ function leafletRingFromParcelPositions(positions) {
 
 function ParcelasTab({
   potrero, parcelas, ndviByParcela, selectedParcela, onSelectParcela, onCrearParcelas, onEliminarParcelas,
+  ndviBiomasa = null, rodeoActualPorCategoria = {},
 }) {
-  const [nStr, setNStr] = useState("3");
+  // Sugerencia de N parcelas basada en biomasa y hacienda derivada
+  const areaHa = leafletRingAreaHectares(potrero.positions);
+  const biomasaKgHa = ndviBiomasa != null ? estimarBiomasaKgMsHa(ndviBiomasa) : null;
+  const { demandaKgDia } = demandaDiariaKgMs(rodeoActualPorCategoria);
+  const nSugerido = sugerirNParcelasOptimo({
+    areaHa,
+    biomasaKgHa,
+    demandaDiariaKgMs: demandaKgDia,
+    diasOcupacionObjetivo: 2,
+  });
+
+  const [nStr, setNStr] = useState(() => nSugerido != null ? String(nSugerido) : "3");
   const [creando, setCreando] = useState(false);
   const [angleDeg, setAngleDeg] = useState(null); // null = automático
   const [angleInputStr, setAngleInputStr] = useState("");
@@ -446,6 +460,24 @@ function ParcelasTab({
           <p style={styles.parcelasLead}>
             Dividí este potrero en franjas paralelas. Cada parcela tendrá su propio NDVI y estado de descanso.
           </p>
+          {nSugerido != null && (
+            <p style={{
+              margin: "0 0 10px",
+              fontSize: "12px",
+              fontWeight: 600,
+              color: "#2f6a3a",
+              backgroundColor: "#eef7ef",
+              border: "1px solid #c8e0cc",
+              borderRadius: "10px",
+              padding: "8px 10px",
+            }}>
+              Sugerido: <strong>{nSugerido} parcelas</strong> para ~2 días de ocupación por parcela
+              {demandaKgDia > 0 && biomasaKgHa
+                ? ` con ${Math.round(demandaKgDia)} kg MS/día y ${Math.round(biomasaKgHa)} kg MS/ha estimados`
+                : ""}
+              . Podés ajustar.
+            </p>
+          )}
           <label style={styles.parcelasLabel}>Cantidad de parcelas</label>
           <div style={styles.parcelasInputRow}>
             <input
@@ -590,6 +622,8 @@ export default function PotreroSheet({
   onEliminarParcelas,
   selectedParcela = null,
   onSelectParcela,
+  ndviBiomasa = null,
+  rodeoActualPorCategoria = {},
 }) {
   const [ndviHistorialRows, setNdviHistorialRows] = useState([]);
   const [ndviHistorialLoading, setNdviHistorialLoading] = useState(false);
@@ -869,6 +903,8 @@ export default function PotreroSheet({
             onSelectParcela={onSelectParcela}
             onCrearParcelas={onCrearParcelas}
             onEliminarParcelas={onEliminarParcelas}
+            ndviBiomasa={ndviBiomasa}
+            rodeoActualPorCategoria={rodeoActualPorCategoria}
           />
         )}
 

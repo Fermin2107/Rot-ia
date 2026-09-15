@@ -1962,6 +1962,12 @@ export default function MapaPotrero({ onLogout }) {
           onEliminarParcelas={handleEliminarParcelas}
           selectedParcela={selectedParcela}
           onSelectParcela={setSelectedParcela}
+          ndviBiomasa={
+            ndviById[selectedPotrero?.id]?.status === "ok"
+              ? ndviById[selectedPotrero?.id]?.meanNdvi
+              : null
+          }
+          rodeoActualPorCategoria={estadoRodeo[selectedPotrero?.id] ?? {}}
         />
       )}
 
