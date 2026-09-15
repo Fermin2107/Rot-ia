@@ -395,7 +395,9 @@ export default function PanelRecomendaciones({
 
         {!cargaValida ? (
           <p style={styles.hint}>
-            Ingresá al menos una categoría para ver la recomendación.
+            {hayDatosDerivados
+              ? "Ingresá al menos una categoría para ver la recomendación."
+              : "No encontramos hacienda registrada en el historial de movimientos. Ingresala acá o registrá una entrada en cada potrero para que el plan se complete solo la próxima vez."}
           </p>
         ) : potreros.length === 0 ? (
           <p style={styles.hint}>Todavía no hay potreros dibujados.</p>

@@ -284,8 +284,10 @@ export default function DashboardPastoreo({
         {filas.length === 0 ? (
           <div style={styles.empty}>
             <p style={styles.emptyText}>
-              No hay hacienda registrada en ningún lote.{"\n"}
-              Registrá una entrada de hacienda en algún potrero para ver el plan.
+              Todavía no hay hacienda registrada en ningún lote.
+            </p>
+            <p style={{ ...styles.emptyText, marginTop: "8px", color: "#7a8a76" }}>
+              Abrí un potrero en el mapa, tocá el botón + y registrá una entrada de hacienda para empezar a ver el plan.
             </p>
           </div>
         ) : (

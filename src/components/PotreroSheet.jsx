@@ -724,6 +724,38 @@ export default function PotreroSheet({
 
         {sheetTab === "resumen" ? (
           <div style={styles.sheetCards}>
+            {motorSheet?.kind === "sin_datos" && (
+              <div style={{
+                borderRadius: "12px",
+                border: "1px solid #c8e0cc",
+                backgroundColor: "#eef7ef",
+                padding: "12px 14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+              }}>
+                <p style={{ margin: 0, fontSize: "13px", fontWeight: 600, color: "#244d2f", lineHeight: 1.45 }}>
+                  Todavía no hay hacienda registrada en este potrero. Registrá una entrada para que el plan sepa cuántos animales hay acá.
+                </p>
+                <button
+                  type="button"
+                  onClick={onRegistrarEvento}
+                  style={{
+                    alignSelf: "flex-start",
+                    padding: "7px 16px",
+                    borderRadius: "10px",
+                    border: "none",
+                    backgroundColor: "#3d7f49",
+                    color: "#ffffff",
+                    fontSize: "13px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Registrar entrada →
+                </button>
+              </div>
+            )}
             <div style={styles.sheetCard}>
               <span style={styles.sheetCardLabel}>Estado NDVI</span>
               {!ndviEntry || ndviEntry.status === "loading" ? (
