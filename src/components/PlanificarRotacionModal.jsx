@@ -4,7 +4,6 @@ import {
   CONSUMO_MS_CABEZA_DIA_MIN,
   CONSUMO_MS_CABEZA_DIA_MAX,
   CONSUMO_MS_CABEZA_DIA_DEFAULT,
-  KG_MS_PER_HA_NDVI_FACTOR,
   ROTACION_UI_DIAS_ESTIMADOS_MAX,
 } from "../constants";
 import { buildRotationRanking, formatDiasEstimados } from "../utils/motorRotacion";
@@ -220,8 +219,8 @@ export default function PlanificarRotacionModal({ open, onClose, potreros, ndviB
           <button type="button" style={styles.rotacionClose} onClick={onClose} aria-label="Cerrar">×</button>
         </div>
         <p style={styles.rotacionLead}>
-          Ingresá la hacienda por categoría (equivalente vaca). Ordenamos los potreros con más días de descanso y mejor NDVI primero
-          y estimamos cuántos días podría alimentar el lote según la biomasa aproximada.
+          Ingresá la hacienda por categoría. Ordenamos los potreros con más días de descanso
+          y mejor pasto primero, y estimamos cuántos días podría alimentar el lote.
         </p>
         <p style={styles.rotacionLabel}>Hacienda por categoría</p>
         {CATEGORIAS_HACIENDA.map((cat) => (
@@ -301,10 +300,12 @@ export default function PlanificarRotacionModal({ open, onClose, potreros, ndviB
                       {row.areaHa != null ? `${row.areaHa.toFixed(1)} ha` : "— ha"}
                     </span>
                     <span>
-                      NDVI {row.ndvi != null ? row.ndvi.toFixed(2) : row.ndviCargando ? "…" : "—"}
-                    </span>
-                    <span>
-                      ~{row.msPorHa != null ? Math.round(row.msPorHa) : "—"} kg MS/ha
+                      Pasto est.{" "}
+                      {row.msPorHa != null
+                        ? `~${Math.round(row.msPorHa)} kg/ha`
+                        : row.ndviCargando
+                          ? "…"
+                          : "—"}
                     </span>
                     <span>
                       Descanso:{" "}
@@ -325,13 +326,9 @@ export default function PlanificarRotacionModal({ open, onClose, potreros, ndviB
         )}
 
         <p style={styles.rotacionDisclaimer}>
-          Estimación inicial: MS disponible ≈ NDVI × {KG_MS_PER_HA_NDVI_FACTOR} kg/ha;
-          consumo {CONSUMO_MS_CABEZA_DIA_MIN}–{CONSUMO_MS_CABEZA_DIA_MAX} kg MS/cabeza/día.
-          No incluye pérdidas por pisoteo, estratos ni objetivos de reserva. Ajustá en campo según tu sistema.
-          {" "}
-          Días estimados mayores a {ROTACION_UI_DIAS_ESTIMADOS_MAX} no se muestran.
-          {" "}
-          Coeficiente de utilización aplicado: 70%.
+          El pasto estimado es una aproximación satelital (no una medición de campo).
+          Consumo {CONSUMO_MS_CABEZA_DIA_MIN}–{CONSUMO_MS_CABEZA_DIA_MAX} kg MS/cabeza/día.
+          Ajustá en el potrero según lo que veas. Días mayores a {ROTACION_UI_DIAS_ESTIMADOS_MAX} no se muestran.
         </p>
       </div>
     </div>

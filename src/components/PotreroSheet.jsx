@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { TIPOS_PASTO_OPTIONS, EVENTO_TIPOS, PARCELAS_MIN, PARCELAS_MAX } from "../constants";
 import { sugerirProximaParcela } from "../utils/motorParcelas";
 import { leafletRingAreaHectares } from "../utils/geo";
@@ -9,8 +9,11 @@ import {
   formatUltimaLluviaLine,
   formatEventoHistorialFecha,
   eventoTipoHistorialIcon,
+  formatMovimientoHistorialLine,
 } from "../utils/formatters";
 import NdviLineChart from "./NdviLineChart";
+import { supabase } from "../supabaseClient";
+import { getNdviHistorial } from "../utils/ndviHistorialService";
 
 const styles = {
   sheetBackdrop: {
@@ -588,6 +591,32 @@ export default function PotreroSheet({
   selectedParcela = null,
   onSelectParcela,
 }) {
+  const [ndviHistorialRows, setNdviHistorialRows] = useState([]);
+  const [ndviHistorialLoading, setNdviHistorialLoading] = useState(false);
+
+  useEffect(() => {
+    if (!sheetEntered || sheetTab !== "resumen" || !selectedPotrero?.id) {
+      setNdviHistorialRows([]);
+      setNdviHistorialLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setNdviHistorialLoading(true);
+    void getNdviHistorial(supabase, selectedPotrero.id, 90).then((rows) => {
+      if (cancelled) return;
+      setNdviHistorialRows(rows);
+      setNdviHistorialLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sheetEntered, sheetTab, selectedPotrero?.id]);
+
+  const ndviHistorialChart = ndviHistorialRows.map((r) => ({
+    date: r.fecha,
+    mean: Number(r.ndvi_valor),
+  }));
+
   return (
     <>
       <div
@@ -690,27 +719,35 @@ export default function PotreroSheet({
                       {formatNdviWindowDate(ndviEntry.intervalTo)}
                     </p>
                   )}
-                  {ndviEntry.history?.length >= 2 && (
-                    <div style={{ marginTop: "10px" }}>
-                      <p
-                        style={{
-                          margin: "0 0 6px",
-                          fontSize: "11px",
-                          fontWeight: 700,
-                          color: "#5a7058",
-                        }}
-                      >
-                        NDVI últimos 90 días
-                      </p>
-                      <NdviLineChart history={ndviEntry.history} />
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div style={styles.sheetNdviPlaceholder}>
                   Sin datos de satélite
                 </div>
               )}
+              <div style={{ marginTop: "10px" }}>
+                <p
+                  style={{
+                    margin: "0 0 6px",
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    color: "#5a7058",
+                  }}
+                >
+                  NDVI últimos 90 días
+                </p>
+                {ndviHistorialLoading ? (
+                  <p style={{ margin: 0, fontSize: "12px", color: "#5a7058" }}>
+                    Cargando historial…
+                  </p>
+                ) : ndviHistorialChart.length < 2 ? (
+                  <p style={{ margin: 0, fontSize: "12px", color: "#5a7058" }}>
+                    Acumulando datos históricos…
+                  </p>
+                ) : (
+                  <NdviLineChart history={ndviHistorialChart} />
+                )}
+              </div>
             </div>
             <div style={styles.sheetCard}>
               <span style={styles.sheetCardLabel}>Tipo de pasto</span>
@@ -788,6 +825,18 @@ export default function PotreroSheet({
             )}
             {!historialLoading && !historialError && historialRows.map((ev) => {
               const tipoLabel = EVENTO_TIPOS.find((t) => t.id === ev.tipo)?.label ?? ev.tipo;
+              const descMov =
+                ev.tipo === "movimiento"
+                  ? formatMovimientoHistorialLine(
+                    ev.datos?.direccion,
+                    Number(ev.datos?.cantidad),
+                    ev.categoria ?? ev.datos?.categoria,
+                  )
+                  : "";
+              const descTexto =
+                ev.tipo === "movimiento" && descMov
+                  ? descMov
+                  : ev.descripcion;
               return (
                 <div key={ev.id} style={styles.historialRow}>
                   <span style={styles.historialIcon} aria-hidden="true">
@@ -796,8 +845,8 @@ export default function PotreroSheet({
                   <div style={styles.historialMain}>
                     <div style={styles.historialTipo}>{tipoLabel}</div>
                     <div style={styles.historialFecha}>{formatEventoHistorialFecha(ev.fecha)}</div>
-                    {ev.descripcion ? (
-                      <div style={styles.historialDesc}>{ev.descripcion}</div>
+                    {descTexto ? (
+                      <div style={styles.historialDesc}>{descTexto}</div>
                     ) : null}
                     {ev.tipo === "foto" && (
                       <div style={styles.historialFotoNote}>

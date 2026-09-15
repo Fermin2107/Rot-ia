@@ -13,6 +13,7 @@ import {
 } from "react-leaflet";
 import { supabase } from "../supabaseClient";
 import { fetchPotreroNdvi, ndviTier } from "../ndviApi";
+import { persistirNdviSatelliteFireAndForget } from "../utils/ndviHistorialService";
 import {
   ARGENTINA_CENTER,
   CLICK_DEBOUNCE_MS,
@@ -33,7 +34,7 @@ import { formatEvent, isKnownTipoPastoId } from "../utils/formatters";
 import { useVisualViewportBottomInset } from "../hooks/useVisualViewportBottomInset";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import EventoForm from "./EventoForm";
-import PlanificarRotacionModal from "./PlanificarRotacionModal";
+import PanelRecomendaciones from "./PanelRecomendaciones";
 import PrimerCampoModal from "./PrimerCampoModal";
 import PotreroSheet from "./PotreroSheet";
 
@@ -704,7 +705,7 @@ export default function MapaPotrero({ onLogout }) {
       setHistorialError(null);
       const { data, error } = await supabase
         .from("eventos")
-        .select("id, tipo, descripcion, fecha, datos")
+        .select("id, tipo, descripcion, fecha, datos, categoria")
         .eq("potrero_id", pid)
         .order("fecha", { ascending: false })
         .limit(10);
@@ -757,6 +758,12 @@ export default function MapaPotrero({ onLogout }) {
               history: Array.isArray(result.history) ? result.history : [],
             },
           }));
+          persistirNdviSatelliteFireAndForget(supabase, {
+            potrero_id: p.id,
+            parcela_id: null,
+            meanNdvi: mean,
+            intervalTo: result.intervalTo ?? null,
+          });
         } else {
           if (result.detail) {
             console.warn("NDVI proxy (detalle):", result.detail);
@@ -832,6 +839,12 @@ export default function MapaPotrero({ onLogout }) {
                 history: Array.isArray(result.history) ? result.history : [],
               },
             }));
+            persistirNdviSatelliteFireAndForget(supabase, {
+              potrero_id: p.potrero_id,
+              parcela_id: p.id,
+              meanNdvi: mean,
+              intervalTo: result.intervalTo ?? null,
+            });
           } else {
             console.error(`NDVI parcela ${p.id} error:`, result.error);
             setNdviByParcela((prev) => ({
@@ -987,6 +1000,8 @@ export default function MapaPotrero({ onLogout }) {
       fecha: new Date().toISOString(),
       user_id: user?.id,
       parcela_id: tipo === "movimiento" && fields.parcelaId ? fields.parcelaId : null,
+      categoria:
+        tipo === "movimiento" && fields.categoria ? fields.categoria : null,
     });
 
     setSavingEvento(false);
@@ -1952,9 +1967,10 @@ export default function MapaPotrero({ onLogout }) {
         />
       )}
 
-      <PlanificarRotacionModal
+      <PanelRecomendaciones
         open={showRotacionModal}
         onClose={() => setShowRotacionModal(false)}
+        campo={campos.find((c) => c.id === selectedCampoId) ?? null}
         potreros={potreros}
         ndviById={ndviById}
       />

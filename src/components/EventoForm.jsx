@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { EVENTO_TIPOS } from "../constants";
+import { CATEGORIA_HACIENDA_OPTIONS } from "../utils/formatters";
 
 const styles = {
   eventoBackdrop: {
@@ -70,17 +71,28 @@ export default function EventoForm({ onSave, onClose, saving, parcelas = [], par
   const [nota, setNota] = useState("");
   const [fotoName, setFotoName] = useState("");
   const [parcelaId, setParcelaId] = useState(parcelaIdInicial ?? "");
+  const [categoria, setCategoria] = useState("");
 
   const canSave = tipo && (
     (tipo === "lluvia" && mm !== "") ||
     (tipo === "fertilizacion" && producto.trim() !== "" && dosis !== "") ||
-    (tipo === "movimiento" && cantidad !== "") ||
+    (tipo === "movimiento" && cantidad !== "" && categoria !== "") ||
     (tipo === "foto")
   );
 
   const handleSave = () => {
     if (!canSave || saving) return;
-    onSave(tipo, { mm, producto, dosis, cantidad, direccion, nota, fotoName, parcelaId: parcelaId || null });
+    onSave(tipo, {
+      mm,
+      producto,
+      dosis,
+      cantidad,
+      direccion,
+      categoria: tipo === "movimiento" ? categoria : null,
+      nota,
+      fotoName,
+      parcelaId: parcelaId || null,
+    });
   };
 
   return (
@@ -141,6 +153,18 @@ export default function EventoForm({ onSave, onClose, saving, parcelas = [], par
                 style={{ ...styles.toggleBtn, ...(direccion === "salida" ? styles.toggleBtnActive : {}) }}
                 onClick={() => setDireccion("salida")}>Salida</button>
             </div>
+            <label style={{ ...styles.fieldLabel, marginTop: "10px" }}>Categoría de hacienda</label>
+            <select
+              style={{ ...styles.fieldInput, height: "44px" }}
+              value={categoria}
+              onChange={(e) => setCategoria(e.target.value)}
+              required
+            >
+              <option value="">Elegí una categoría</option>
+              {CATEGORIA_HACIENDA_OPTIONS.map((o) => (
+                <option key={o.id} value={o.id}>{o.label}</option>
+              ))}
+            </select>
             {parcelas.length > 0 && (
               <>
                 <label style={styles.fieldLabel}>Parcela (opcional)</label>

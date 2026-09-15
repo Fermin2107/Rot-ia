@@ -1,10 +1,11 @@
 import {
   COEFICIENTE_UTILIZACION,
-  KG_MS_PER_HA_NDVI_FACTOR,
   ROTACION_UI_DIAS_ESTIMADOS_MAX,
 } from "../constants";
 import { leafletRingAreaHectares } from "./geo";
+import { estimarBiomasaKgMsHa } from "./motorBiomasa";
 import { descansoFromUltimoMovimiento } from "./motorDescanso";
+import { diasOcupacionEstimados, tasaCrecimientoDiaria } from "./motorBalance";
 
 export function rotationRankTier(row) {
   if (row.enUso) return 4;
@@ -14,10 +15,24 @@ export function rotationRankTier(row) {
 }
 
 /**
- * @param {number} heads
+ * @param {number} heads — EV o cabezas (según UI)
  * @param {number} kgMsPorCabezaDia
+ * @param {{ lluvia14d?: number | null, tempMedia14d?: number | null }} [clima]
  */
-export function buildRotationRanking(potreros, ndviById, heads, kgMsPorCabezaDia) {
+export function buildRotationRanking(
+  potreros,
+  ndviById,
+  heads,
+  kgMsPorCabezaDia,
+  clima = null,
+) {
+  const demandaKgDia =
+    heads > 0 && kgMsPorCabezaDia > 0 ? heads * kgMsPorCabezaDia : 0;
+  const tasa = tasaCrecimientoDiaria({
+    tempMedia: clima?.tempMedia14d,
+    lluvia14d: clima?.lluvia14d,
+  });
+
   const rows = [];
   for (const pot of potreros) {
     const desc = descansoFromUltimoMovimiento(pot.ultimoMovimiento);
@@ -25,19 +40,17 @@ export function buildRotationRanking(potreros, ndviById, heads, kgMsPorCabezaDia
     const ndvi = ndviE?.status === "ok" ? ndviE.meanNdvi : null;
     const ndviCargando = ndviE?.status === "loading";
     const areaHa = leafletRingAreaHectares(pot.positions);
-    const msPorHa = ndvi != null ? ndvi * KG_MS_PER_HA_NDVI_FACTOR : null;
+    const msPorHa = estimarBiomasaKgMsHa(ndvi);
     const enUso = desc.kind === "en_uso";
     let diasEstimados = null;
-    if (
-      !enUso &&
-      areaHa != null &&
-      ndvi != null &&
-      heads > 0 &&
-      kgMsPorCabezaDia > 0
-    ) {
-      const msPotrero = areaHa * ndvi * KG_MS_PER_HA_NDVI_FACTOR * COEFICIENTE_UTILIZACION;
-      const necesidadDiaria = heads * kgMsPorCabezaDia;
-      diasEstimados = msPotrero / necesidadDiaria;
+    if (!enUso && demandaKgDia > 0) {
+      diasEstimados = diasOcupacionEstimados({
+        ndvi,
+        areaHa,
+        demandaKgDia,
+        coefUtil: COEFICIENTE_UTILIZACION,
+        tasaCrecimientoKgHaDia: tasa,
+      });
     }
     rows.push({
       potreroId: pot.id,

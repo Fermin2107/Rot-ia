@@ -52,13 +52,67 @@ export function isKnownTipoPastoId(id) {
   return Boolean(id && TIPOS_PASTO_OPTIONS.some((o) => o.id === id));
 }
 
+/** Opciones de categoría de hacienda (entrada/salida). */
+export const CATEGORIA_HACIENDA_OPTIONS = [
+  { id: "vaca_cria", label: "Vaca de cría" },
+  { id: "vaca_invernada", label: "Vaca de invernada" },
+  { id: "novillo", label: "Novillo" },
+  { id: "vaquillona", label: "Vaquillona" },
+  { id: "ternero", label: "Ternero/a" },
+  { id: "toro", label: "Toro" },
+];
+
+/**
+ * @param {string} categoria
+ * @param {number} n
+ */
+export function labelHaciendaPlural(categoria, n) {
+  const one = n === 1;
+  switch (categoria) {
+    case "vaca_cria":
+      return one ? "vaca de cría" : "vacas de cría";
+    case "vaca_invernada":
+      return one ? "vaca de invernada" : "vacas de invernada";
+    case "novillo":
+      return one ? "novillo" : "novillos";
+    case "vaquillona":
+      return one ? "vaquillona" : "vaquillonas";
+    case "ternero":
+      return one ? "ternero/a" : "terneros";
+    case "toro":
+      return one ? "toro" : "toros";
+    default:
+      return one ? "cabeza" : "cabezas";
+  }
+}
+
+/**
+ * Línea de texto para historial / descripción de movimiento.
+ * @param {'entrada'|'salida'} direccion
+ * @param {number} cantidad
+ * @param {string | null | undefined} categoria
+ */
+export function formatMovimientoHistorialLine(direccion, cantidad, categoria) {
+  const dir = direccion === "entrada" ? "Entrada" : "Salida";
+  const n = Number(cantidad);
+  if (!Number.isFinite(n)) return "";
+  if (categoria && CATEGORIA_HACIENDA_OPTIONS.some((o) => o.id === categoria)) {
+    return `${dir} ${n} ${labelHaciendaPlural(categoria, n)}`;
+  }
+  return `${dir} ${n} cab.`;
+}
+
 export function formatEvent(tipo, fields) {
   const hoy = new Date().toLocaleDateString("es-AR", { day: "numeric", month: "short" });
   if (tipo === "lluvia") return `Lluvia ${fields.mm} mm · ${hoy}`;
   if (tipo === "fertilizacion") return `Fertilización: ${fields.producto}, ${fields.dosis} kg/ha · ${hoy}`;
   if (tipo === "movimiento") {
-    const dir = fields.direccion === "entrada" ? "Entrada" : "Salida";
-    return `${dir} ${fields.cantidad} cab. · ${hoy}`;
+    const line = formatMovimientoHistorialLine(
+      fields.direccion,
+      Number(fields.cantidad),
+      fields.categoria,
+    );
+    return line ? `${line} · ${hoy}` : `Movimiento · ${hoy}`;
   }
   if (tipo === "foto") return fields.nota ? `Foto: ${fields.nota} · ${hoy}` : `Foto registrada · ${hoy}`;
   return "";

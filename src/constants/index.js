@@ -65,3 +65,5 @@ export const NOMINATIM_APP_ID = "RotiaCampoApp/1.0";
 
 export const PARCELAS_MAX = 20; // máximo de parcelas por potrero
 export const PARCELAS_MIN = 2; // mínimo para dividir
+
+export * from "./agronomia";
