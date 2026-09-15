@@ -36,6 +36,7 @@ import { useVisualViewportBottomInset } from "../hooks/useVisualViewportBottomIn
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import EventoForm from "./EventoForm";
 import PanelRecomendaciones from "./PanelRecomendaciones";
+import DashboardPastoreo from "./DashboardPastoreo";
 import PrimerCampoModal from "./PrimerCampoModal";
 import PotreroSheet from "./PotreroSheet";
 
@@ -398,6 +399,8 @@ export default function MapaPotrero({ onLogout }) {
   const [ndviByParcela, setNdviByParcela] = useState({}); // { [parcelaId]: ndviEntry }
   const [selectedParcela, setSelectedParcela] = useState(null);
   const [estadoRodeo, setEstadoRodeo] = useState({});
+  const [showDashboardModal, setShowDashboardModal] = useState(false);
+  const [dashboardDetallePrefill, setDashboardDetallePrefill] = useState(null);
   const [listosBannerDismissed, setListosBannerDismissed] = useState(() => {
     try {
       return sessionStorage.getItem(LISTOS_BANNER_SESSION_KEY) === "1";
@@ -1480,7 +1483,8 @@ export default function MapaPotrero({ onLogout }) {
                   onClick={() => {
                     setMenuOpen(false);
                     if (!selectedCampoId) return;
-                    setShowRotacionModal(true);
+                    setDashboardDetallePrefill(null);
+                    setShowDashboardModal(true);
                   }}
                 >
                   🔄
@@ -1565,10 +1569,11 @@ export default function MapaPotrero({ onLogout }) {
                 onClick={() => {
                   setMenuOpen(false);
                   if (!selectedCampoId) return;
-                  setShowRotacionModal(true);
+                  setDashboardDetallePrefill(null);
+                  setShowDashboardModal(true);
                 }}
               >
-                Rotación
+                Plan
               </button>
               {mapHeaderMenu}
             </div>
@@ -1972,6 +1977,19 @@ export default function MapaPotrero({ onLogout }) {
         />
       )}
 
+      <DashboardPastoreo
+        open={showDashboardModal}
+        onClose={() => setShowDashboardModal(false)}
+        campo={campos.find((c) => c.id === selectedCampoId) ?? null}
+        potreros={potreros}
+        ndviById={ndviById}
+        estadoRodeo={estadoRodeo}
+        onVerDetalle={(cabezasPorCategoria) => {
+          setDashboardDetallePrefill(cabezasPorCategoria);
+          setShowRotacionModal(true);
+        }}
+      />
+
       <PanelRecomendaciones
         open={showRotacionModal}
         onClose={() => setShowRotacionModal(false)}
@@ -1979,6 +1997,7 @@ export default function MapaPotrero({ onLogout }) {
         potreros={potreros}
         ndviById={ndviById}
         estadoRodeo={estadoRodeo}
+        categoriasPrefill={dashboardDetallePrefill}
       />
 
       <PrimerCampoModal

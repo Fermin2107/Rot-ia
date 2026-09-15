@@ -217,6 +217,7 @@ export default function PanelRecomendaciones({
   potreros = [],
   ndviById = {},
   estadoRodeo = {},
+  categoriasPrefill = null,
 }) {
   const [categorias, setCategorias] = useState(() =>
     Object.fromEntries(CATEGORIA_HACIENDA_OPTIONS.map((c) => [c.id, ""])),
@@ -226,17 +227,21 @@ export default function PanelRecomendaciones({
 
   const hayDatosDerivados = hayHaciendaDerivada(estadoRodeo);
 
-  // Ref para capturar estadoRodeo al momento de abrir sin hacerlo dep del efecto de clima
+  // Refs para capturar valores al momento de abrir sin hacerlos dep del efecto de clima
   const estadoRodeoRef = useRef(estadoRodeo);
   estadoRodeoRef.current = estadoRodeo;
+  const categoriasPrefillRef = useRef(categoriasPrefill);
+  categoriasPrefillRef.current = categoriasPrefill;
 
   useEffect(() => {
     if (!open) return undefined;
-    const total = calcularRodeoTotal(estadoRodeoRef.current);
-    const hayTotal = Object.values(total).some((n) => n > 0);
+    const prefill = categoriasPrefillRef.current;
+    const hasPrefill = prefill && Object.values(prefill).some((n) => n > 0);
+    const source = hasPrefill ? prefill : calcularRodeoTotal(estadoRodeoRef.current);
+    const haySource = Object.values(source).some((n) => n > 0);
     setCategorias(
       Object.fromEntries(
-        CATEGORIA_HACIENDA_OPTIONS.map((c) => [c.id, hayTotal ? (total[c.id] ?? "") : ""]),
+        CATEGORIA_HACIENDA_OPTIONS.map((c) => [c.id, haySource ? (source[c.id] ?? "") : ""]),
       ),
     );
 

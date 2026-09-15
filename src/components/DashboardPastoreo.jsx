@@ -1,0 +1,354 @@
+import { useState, useEffect, useMemo } from "react";
+import { getClimaParaMotor } from "../utils/climaService";
+import { getCoordenadasCampo } from "../utils/motorPlanRotacion";
+import {
+  calcularBalanceCampo,
+  demandaDiariaKgMs,
+  diasOcupacionEstimados,
+  tasaCrecimientoDiaria,
+} from "../utils/motorBalance";
+import { labelHaciendaPlural } from "../utils/formatters";
+import { leafletRingAreaHectares } from "../utils/geo";
+import { supabase } from "../supabaseClient";
+
+const styles = {
+  backdrop: {
+    position: "fixed",
+    inset: 0,
+    zIndex: 3050,
+    backgroundColor: "rgba(18, 32, 24, 0.48)",
+    display: "flex",
+    alignItems: "flex-end",
+    justifyContent: "center",
+    padding: "12px",
+    paddingBottom: "max(12px, env(safe-area-inset-bottom))",
+    boxSizing: "border-box",
+  },
+  dialog: {
+    width: "100%",
+    maxWidth: "520px",
+    maxHeight: "90vh",
+    overflowY: "auto",
+    WebkitOverflowScrolling: "touch",
+    backgroundColor: "#ffffff",
+    borderRadius: "20px",
+    padding: "16px 16px 14px",
+    boxSizing: "border-box",
+    boxShadow: "0 -8px 40px rgba(24, 48, 32, 0.22)",
+    border: "1px solid #dce7d6",
+  },
+  header: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "10px",
+    marginBottom: "12px",
+  },
+  title: { margin: 0, fontSize: "20px", fontWeight: 800, color: "#1f3d28" },
+  close: {
+    width: "36px",
+    height: "36px",
+    borderRadius: "10px",
+    border: "1px solid #eeeeee",
+    backgroundColor: "#ffffff",
+    color: "#355c3b",
+    fontSize: "22px",
+    lineHeight: 1,
+    cursor: "pointer",
+    flexShrink: 0,
+  },
+  list: { display: "flex", flexDirection: "column", gap: "10px" },
+  fila: {
+    borderRadius: "14px",
+    border: "1px solid #c8e0cc",
+    backgroundColor: "#eef7ef",
+    padding: "12px 14px",
+  },
+  filaUrgente: {
+    border: "1px solid #e8c4a0",
+    backgroundColor: "#fff6ea",
+  },
+  filaTop: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    marginBottom: "4px",
+  },
+  filaNombre: {
+    fontSize: "16px",
+    fontWeight: 800,
+    color: "#1f3d28",
+    flex: "1 1 auto",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  filaDias: {
+    fontSize: "14px",
+    fontWeight: 800,
+    color: "#2f6a3a",
+    flexShrink: 0,
+  },
+  filaDiasUrgente: { color: "#8a4b12" },
+  filaHacienda: {
+    fontSize: "13px",
+    fontWeight: 600,
+    color: "#4a6652",
+    marginBottom: "4px",
+  },
+  filaSiguiente: {
+    fontSize: "13px",
+    fontWeight: 700,
+    color: "#244d2f",
+  },
+  filaAccion: {
+    marginTop: "10px",
+    display: "flex",
+    justifyContent: "flex-end",
+  },
+  btnDetalle: {
+    padding: "6px 14px",
+    borderRadius: "10px",
+    border: "1px solid #3d7f49",
+    backgroundColor: "transparent",
+    color: "#3d7f49",
+    fontSize: "13px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  empty: {
+    borderRadius: "14px",
+    border: "1px solid #e4ede0",
+    backgroundColor: "#f7faf5",
+    padding: "20px 16px",
+    textAlign: "center",
+  },
+  emptyText: {
+    margin: 0,
+    fontSize: "14px",
+    fontWeight: 600,
+    color: "#4a6652",
+    lineHeight: 1.5,
+  },
+  climaLine: {
+    margin: "0 0 12px",
+    fontSize: "12px",
+    fontWeight: 600,
+    color: "#5a7058",
+  },
+  disclaimer: {
+    margin: "14px 0 0",
+    fontSize: "11px",
+    fontWeight: 600,
+    color: "#7a8a76",
+    lineHeight: 1.45,
+  },
+};
+
+function haciendaResumen(cabezasPorCategoria) {
+  const parts = [];
+  for (const [cat, n] of Object.entries(cabezasPorCategoria)) {
+    if (n > 0) parts.push(`${n} ${labelHaciendaPlural(cat, n)}`);
+  }
+  return parts.join(" · ") || "—";
+}
+
+function fechaMovimientoStr(dias) {
+  if (dias == null || !Number.isFinite(dias)) return null;
+  const d = new Date();
+  d.setDate(d.getDate() + Math.max(0, Math.round(dias)));
+  return d.toLocaleDateString("es-AR", { day: "numeric", month: "short" });
+}
+
+function computeFilas(potreros, ndviById, estadoRodeo, clima) {
+  const result = [];
+  for (const [pid, porCategoria] of Object.entries(estadoRodeo)) {
+    const cabezasActivas = {};
+    for (const [cat, n] of Object.entries(porCategoria)) {
+      if (n > 0) cabezasActivas[cat] = n;
+    }
+    if (Object.keys(cabezasActivas).length === 0) continue;
+
+    const pot = potreros.find((p) => p.id === pid);
+    if (!pot) continue;
+
+    const { demandaKgDia } = demandaDiariaKgMs(cabezasActivas);
+    const ndviE = ndviById[pid];
+    const ndvi = ndviE?.status === "ok" ? ndviE.meanNdvi : null;
+    const areaHa = leafletRingAreaHectares(pot.positions);
+    const tasaHoy = tasaCrecimientoDiaria({
+      tempMedia: clima?.tempMedia14d,
+      lluvia14d: clima?.lluvia14d,
+    });
+    const dias = diasOcupacionEstimados({
+      ndvi,
+      areaHa,
+      demandaKgDia,
+      tasaCrecimientoKgHaDia: tasaHoy,
+    });
+
+    const balance = calcularBalanceCampo({
+      potreros,
+      ndviById,
+      cabezasPorCategoria: cabezasActivas,
+      clima,
+      potreroActualId: pid,
+    });
+
+    result.push({
+      potreroId: pid,
+      potreroNombre: pot.name,
+      cabezasPorCategoria: cabezasActivas,
+      diasOcupacion: dias,
+      siguienteNombre: balance.siguiente?.nombre ?? null,
+      ndviCargando: ndviE?.status === "loading",
+    });
+  }
+
+  result.sort((a, b) => {
+    const da = a.diasOcupacion ?? 9999;
+    const db = b.diasOcupacion ?? 9999;
+    return da - db;
+  });
+
+  return result;
+}
+
+export default function DashboardPastoreo({
+  open,
+  onClose,
+  campo,
+  potreros = [],
+  ndviById = {},
+  estadoRodeo = {},
+  onVerDetalle,
+}) {
+  const [clima, setClima] = useState(null);
+  const [climaLoading, setClimaLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const coords = getCoordenadasCampo(campo);
+    if (!coords) { setClima(null); return undefined; }
+
+    let cancelled = false;
+    setClimaLoading(true);
+    (async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      const pack = await getClimaParaMotor(coords.lat, coords.lng, {
+        supabase,
+        user_id: user?.id ?? null,
+        campo_id: campo?.id ?? null,
+      });
+      if (!cancelled) { setClima(pack); setClimaLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [open, campo]);
+
+  const filas = useMemo(
+    () => computeFilas(potreros, ndviById, estadoRodeo, clima),
+    [potreros, ndviById, estadoRodeo, clima],
+  );
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="presentation"
+      style={styles.backdrop}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dashboard-title"
+        style={styles.dialog}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={styles.header}>
+          <h2 id="dashboard-title" style={styles.title}>Plan de pastoreo</h2>
+          <button type="button" style={styles.close} onClick={onClose} aria-label="Cerrar">×</button>
+        </div>
+
+        {climaLoading && (
+          <p style={styles.climaLine}>Consultando clima…</p>
+        )}
+        {!climaLoading && clima?.lluvia14d != null && (
+          <p style={styles.climaLine}>
+            Lluvia 14 d: {Math.round(clima.lluvia14d)} mm
+            {clima.tempMedia14d != null ? ` · ~${clima.tempMedia14d.toFixed(0)} °C` : ""}
+          </p>
+        )}
+
+        {filas.length === 0 ? (
+          <div style={styles.empty}>
+            <p style={styles.emptyText}>
+              No hay hacienda registrada en ningún lote.{"\n"}
+              Registrá una entrada de hacienda en algún potrero para ver el plan.
+            </p>
+          </div>
+        ) : (
+          <div style={styles.list}>
+            {filas.map((fila) => {
+              const urgente =
+                fila.diasOcupacion != null && fila.diasOcupacion <= 3;
+              const diasLabel = fila.ndviCargando
+                ? "Calculando…"
+                : fila.diasOcupacion == null
+                  ? "Sin datos de pasto"
+                  : fila.diasOcupacion <= 0
+                    ? "Mover ahora"
+                    : `~${fila.diasOcupacion.toFixed(1)} días`;
+              const fecha = fechaMovimientoStr(fila.diasOcupacion);
+
+              return (
+                <div
+                  key={fila.potreroId}
+                  style={{ ...styles.fila, ...(urgente ? styles.filaUrgente : {}) }}
+                >
+                  <div style={styles.filaTop}>
+                    <span style={styles.filaNombre}>{fila.potreroNombre}</span>
+                    <span
+                      style={{
+                        ...styles.filaDias,
+                        ...(urgente ? styles.filaDiasUrgente : {}),
+                      }}
+                    >
+                      {diasLabel}
+                      {fecha && fila.diasOcupacion > 0 ? ` · ${fecha}` : ""}
+                    </span>
+                  </div>
+                  <p style={styles.filaHacienda}>
+                    {haciendaResumen(fila.cabezasPorCategoria)}
+                  </p>
+                  <p style={styles.filaSiguiente}>
+                    {fila.siguienteNombre
+                      ? `→ Próximo: ${fila.siguienteNombre}`
+                      : "→ No hay próximo potrero listo"}
+                  </p>
+                  {onVerDetalle && (
+                    <div style={styles.filaAccion}>
+                      <button
+                        type="button"
+                        style={styles.btnDetalle}
+                        onClick={() => onVerDetalle(fila.cabezasPorCategoria)}
+                      >
+                        Ver detalle →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <p style={styles.disclaimer}>
+          Estimaciones basadas en pasto satelital y clima. Calculado en tiempo real al abrir.
+          Días de ocupación sujetos a las condiciones reales del potrero.
+        </p>
+      </div>
+    </div>
+  );
+}
