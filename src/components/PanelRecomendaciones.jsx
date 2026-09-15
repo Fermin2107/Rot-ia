@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { CATEGORIA_HACIENDA_OPTIONS } from "../utils/formatters";
 import { getClimaParaMotor } from "../utils/climaService";
 import { getCoordenadasCampo } from "../utils/motorPlanRotacion";
 import { calcularBalanceCampo } from "../utils/motorBalance";
 import { formatDiasEstimados } from "../utils/motorRotacion";
+import { calcularRodeoTotal, hayHaciendaDerivada } from "../utils/motorRodeo";
 import { supabase } from "../supabaseClient";
 
 const styles = {
@@ -215,6 +216,7 @@ export default function PanelRecomendaciones({
   campo,
   potreros = [],
   ndviById = {},
+  estadoRodeo = {},
 }) {
   const [categorias, setCategorias] = useState(() =>
     Object.fromEntries(CATEGORIA_HACIENDA_OPTIONS.map((c) => [c.id, ""])),
@@ -222,10 +224,20 @@ export default function PanelRecomendaciones({
   const [clima, setClima] = useState(null);
   const [climaLoading, setClimaLoading] = useState(false);
 
+  const hayDatosDerivados = hayHaciendaDerivada(estadoRodeo);
+
+  // Ref para capturar estadoRodeo al momento de abrir sin hacerlo dep del efecto de clima
+  const estadoRodeoRef = useRef(estadoRodeo);
+  estadoRodeoRef.current = estadoRodeo;
+
   useEffect(() => {
     if (!open) return undefined;
+    const total = calcularRodeoTotal(estadoRodeoRef.current);
+    const hayTotal = Object.values(total).some((n) => n > 0);
     setCategorias(
-      Object.fromEntries(CATEGORIA_HACIENDA_OPTIONS.map((c) => [c.id, ""])),
+      Object.fromEntries(
+        CATEGORIA_HACIENDA_OPTIONS.map((c) => [c.id, hayTotal ? (total[c.id] ?? "") : ""]),
+      ),
     );
 
     const coords = getCoordenadasCampo(campo);
@@ -314,9 +326,9 @@ export default function PanelRecomendaciones({
         </div>
 
         <p style={styles.lead}>
-          Cargá la hacienda que está pastoreando. Te decimos qué potrero conviene
-          usar, cuántos días puede aguantar y si el resto del campo va a llegar a
-          tiempo.
+          {hayDatosDerivados
+            ? "Hacienda pre-llenada desde el historial de movimientos. Modificá si hace falta."
+            : "Cargá la hacienda que está pastoreando. Te decimos qué potrero conviene usar, cuántos días puede aguantar y si el resto del campo va a llegar a tiempo."}
         </p>
 
         <p style={styles.label}>Hacienda por categoría</p>

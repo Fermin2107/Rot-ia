@@ -49,6 +49,16 @@ const styles = {
     backgroundColor: "#f7faf5", cursor: "pointer", alignItems: "center", justifyContent: "center",
   },
   fileLabelText: { fontSize: "14px", fontWeight: 600, color: "#3d7f49" },
+  advertencia: {
+    borderRadius: "10px",
+    border: "1px solid #e8c4a0",
+    backgroundColor: "#fff6ea",
+    padding: "8px 12px",
+    fontSize: "13px",
+    fontWeight: 600,
+    color: "#8a4b12",
+    marginTop: "4px",
+  },
   eventoActions: { display: "flex", gap: "10px", marginTop: "2px" },
   eventoSecondary: {
     flex: 1, height: "46px", borderRadius: "12px", border: "1px solid #cddcc8",
@@ -61,7 +71,15 @@ const styles = {
   },
 };
 
-export default function EventoForm({ onSave, onClose, saving, parcelas = [], parcelaIdInicial = null }) {
+export default function EventoForm({
+  onSave,
+  onClose,
+  saving,
+  parcelas = [],
+  parcelaIdInicial = null,
+  potreros = [],
+  rodeoActualPorCategoria = {},
+}) {
   const [tipo, setTipo] = useState(null);
   const [mm, setMm] = useState("");
   const [producto, setProducto] = useState("");
@@ -72,8 +90,28 @@ export default function EventoForm({ onSave, onClose, saving, parcelas = [], par
   const [fotoName, setFotoName] = useState("");
   const [parcelaId, setParcelaId] = useState(parcelaIdInicial ?? "");
   const [categoria, setCategoria] = useState("");
+  const [destinoTipo, setDestinoTipo] = useState("salida_campo");
+  const [destinoPotreroId, setDestinoPotreroId] = useState("");
+  const [destinoMotivo, setDestinoMotivo] = useState("venta");
 
-  const canSave = tipo && (
+  const esMovSalida = tipo === "movimiento" && direccion === "salida";
+
+  const destinoValido = !esMovSalida || (
+    destinoTipo === "salida_campo" ||
+    (destinoTipo === "lote" && destinoPotreroId !== "")
+  );
+
+  const cantidadNum = Number(cantidad);
+  const stockActual = categoria ? (rodeoActualPorCategoria[categoria] ?? 0) : 0;
+  const hayStockDerivado = Object.values(rodeoActualPorCategoria).some((n) => n > 0);
+  const advertenciaSobrestock =
+    esMovSalida &&
+    categoria &&
+    hayStockDerivado &&
+    Number.isFinite(cantidadNum) &&
+    cantidadNum > stockActual;
+
+  const canSave = tipo && destinoValido && (
     (tipo === "lluvia" && mm !== "") ||
     (tipo === "fertilizacion" && producto.trim() !== "" && dosis !== "") ||
     (tipo === "movimiento" && cantidad !== "" && categoria !== "") ||
@@ -82,6 +120,11 @@ export default function EventoForm({ onSave, onClose, saving, parcelas = [], par
 
   const handleSave = () => {
     if (!canSave || saving) return;
+    const destino = esMovSalida
+      ? (destinoTipo === "salida_campo"
+        ? { tipo: "salida_campo", motivo: destinoMotivo }
+        : { tipo: "lote", potreroId: destinoPotreroId })
+      : undefined;
     onSave(tipo, {
       mm,
       producto,
@@ -92,6 +135,7 @@ export default function EventoForm({ onSave, onClose, saving, parcelas = [], par
       nota,
       fotoName,
       parcelaId: parcelaId || null,
+      ...(destino ? { destino } : {}),
     });
   };
 
@@ -165,6 +209,58 @@ export default function EventoForm({ onSave, onClose, saving, parcelas = [], par
                 <option key={o.id} value={o.id}>{o.label}</option>
               ))}
             </select>
+            {esMovSalida && (
+              <>
+                <label style={{ ...styles.fieldLabel, marginTop: "10px" }}>Destino de la hacienda</label>
+                <div style={styles.toggleRow}>
+                  <button type="button"
+                    style={{ ...styles.toggleBtn, ...(destinoTipo === "salida_campo" ? styles.toggleBtnActive : {}) }}
+                    onClick={() => setDestinoTipo("salida_campo")}>Salida del campo</button>
+                  <button type="button"
+                    style={{ ...styles.toggleBtn, ...(destinoTipo === "lote" ? styles.toggleBtnActive : {}) }}
+                    onClick={() => setDestinoTipo("lote")}>Otro lote</button>
+                </div>
+                {destinoTipo === "salida_campo" && (
+                  <>
+                    <label style={{ ...styles.fieldLabel, marginTop: "8px" }}>Motivo</label>
+                    <select
+                      style={{ ...styles.fieldInput, height: "44px" }}
+                      value={destinoMotivo}
+                      onChange={(e) => setDestinoMotivo(e.target.value)}
+                    >
+                      <option value="venta">Venta</option>
+                      <option value="muerte">Muerte</option>
+                      <option value="traslado">Traslado a otro establecimiento</option>
+                    </select>
+                  </>
+                )}
+                {destinoTipo === "lote" && potreros.length > 0 && (
+                  <>
+                    <label style={{ ...styles.fieldLabel, marginTop: "8px" }}>Lote destino</label>
+                    <select
+                      style={{ ...styles.fieldInput, height: "44px" }}
+                      value={destinoPotreroId}
+                      onChange={(e) => setDestinoPotreroId(e.target.value)}
+                    >
+                      <option value="">Elegí un lote</option>
+                      {potreros.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                {destinoTipo === "lote" && potreros.length === 0 && (
+                  <p style={{ fontSize: "12px", color: "#7a8a76", margin: "6px 0 0" }}>
+                    No hay otros lotes en este campo.
+                  </p>
+                )}
+              </>
+            )}
+            {advertenciaSobrestock && (
+              <p style={styles.advertencia}>
+                El historial muestra {stockActual} {categoria.replace(/_/g, " ")} en este lote. Verificá antes de guardar.
+              </p>
+            )}
             {parcelas.length > 0 && (
               <>
                 <label style={styles.fieldLabel}>Parcela (opcional)</label>

@@ -30,6 +30,7 @@ import {
   computeDescansoInteligente,
   pastoreoCabezasUltimaAntesDeSalida,
 } from "../utils/motorDescanso";
+import { calcularEstadoRodeo } from "../utils/motorRodeo";
 import { formatEvent, isKnownTipoPastoId } from "../utils/formatters";
 import { useVisualViewportBottomInset } from "../hooks/useVisualViewportBottomInset";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -396,6 +397,7 @@ export default function MapaPotrero({ onLogout }) {
   const [parcelasByPotrero, setParcelasByPotrero] = useState({}); // { [potreroId]: parcela[] }
   const [ndviByParcela, setNdviByParcela] = useState({}); // { [parcelaId]: ndviEntry }
   const [selectedParcela, setSelectedParcela] = useState(null);
+  const [estadoRodeo, setEstadoRodeo] = useState({});
   const [listosBannerDismissed, setListosBannerDismissed] = useState(() => {
     try {
       return sessionStorage.getItem(LISTOS_BANNER_SESSION_KEY) === "1";
@@ -576,6 +578,7 @@ export default function MapaPotrero({ onLogout }) {
               direccion: dir === "entrada" || dir === "salida" ? dir : undefined,
             };
           }
+          setEstadoRodeo(calcularEstadoRodeo(movData));
         }
 
         const cutoff30 = new Date();
@@ -1964,6 +1967,8 @@ export default function MapaPotrero({ onLogout }) {
           saving={savingEvento}
           parcelas={parcelasByPotrero[selectedPotrero?.id] ?? []}
           parcelaIdInicial={selectedParcela?.id ?? null}
+          potreros={potreros.filter((p) => p.id !== selectedPotrero?.id)}
+          rodeoActualPorCategoria={estadoRodeo[selectedPotrero?.id] ?? {}}
         />
       )}
 
@@ -1973,6 +1978,7 @@ export default function MapaPotrero({ onLogout }) {
         campo={campos.find((c) => c.id === selectedCampoId) ?? null}
         potreros={potreros}
         ndviById={ndviById}
+        estadoRodeo={estadoRodeo}
       />
 
       <PrimerCampoModal
