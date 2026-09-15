@@ -47,7 +47,7 @@ export function sugerirNParcelasOptimo({
  */
 export function parcelaEsGrandeParagNDVI(positions) {
   const ha = leafletRingAreaHectares(positions);
-  return ha != null && ha >= 5;
+  return ha != null && ha >= 1;
 }
 
 // ─── Álgebra 2D en coordenadas planas ────────────────────────────────────────

@@ -7,8 +7,10 @@ import {
   diasOcupacionEstimados,
   tasaCrecimientoDiaria,
 } from "../utils/motorBalance";
+import { estimarBiomasaKgMsHa } from "../utils/motorBiomasa";
+import { sugerirNParcelasOptimo } from "../utils/motorParcelas";
 import { labelHaciendaPlural } from "../utils/formatters";
-import { leafletRingAreaHectares } from "../utils/geo";
+import { leafletRingAreaHectares, ringCentroid } from "../utils/geo";
 import { supabase } from "../supabaseClient";
 
 const styles = {
@@ -117,6 +119,17 @@ const styles = {
     fontWeight: 700,
     cursor: "pointer",
   },
+  filaParcelar: {
+    marginTop: "6px",
+    padding: "6px 10px",
+    borderRadius: "8px",
+    backgroundColor: "#fff8e8",
+    border: "1px solid #e8c84a",
+    fontSize: "12px",
+    fontWeight: 600,
+    color: "#7a5a10",
+    lineHeight: 1.45,
+  },
   empty: {
     borderRadius: "14px",
     border: "1px solid #e4ede0",
@@ -161,15 +174,27 @@ function fechaMovimientoStr(dias) {
   return d.toLocaleDateString("es-AR", { day: "numeric", month: "short" });
 }
 
+/** Distancia euclideana en grados entre dos centroides [lat, lng]. */
+function distGrados(c1, c2) {
+  if (!c1 || !c2) return 9999;
+  return Math.sqrt((c1[0] - c2[0]) ** 2 + (c1[1] - c2[1]) ** 2);
+}
+
+/**
+ * Asignación coordinada: cada lote recibe un destino único.
+ * Orden de prioridad: el lote que se queda sin pasto antes elige primero.
+ * Dentro de los top-3 candidatos por balance, se prefiere el más cercano.
+ * H.2: si el potrero destino es >3x la parcela óptima, se avisa al usuario.
+ */
 function computeFilas(potreros, ndviById, estadoRodeo, clima) {
-  const result = [];
+  // 1. Recopilar lotes activos con datos base
+  const lotes = [];
   for (const [pid, porCategoria] of Object.entries(estadoRodeo)) {
     const cabezasActivas = {};
     for (const [cat, n] of Object.entries(porCategoria)) {
       if (n > 0) cabezasActivas[cat] = n;
     }
     if (Object.keys(cabezasActivas).length === 0) continue;
-
     const pot = potreros.find((p) => p.id === pid);
     if (!pot) continue;
 
@@ -182,37 +207,88 @@ function computeFilas(potreros, ndviById, estadoRodeo, clima) {
       lluvia14d: clima?.lluvia14d,
     });
     const dias = diasOcupacionEstimados({
-      ndvi,
-      areaHa,
-      demandaKgDia,
-      tasaCrecimientoKgHaDia: tasaHoy,
+      ndvi, areaHa, demandaKgDia, tasaCrecimientoKgHaDia: tasaHoy,
     });
 
-    const balance = calcularBalanceCampo({
-      potreros,
-      ndviById,
-      cabezasPorCategoria: cabezasActivas,
-      clima,
-      potreroActualId: pid,
-    });
-
-    result.push({
+    lotes.push({
       potreroId: pid,
+      potreroActual: pot,
       potreroNombre: pot.name,
       cabezasPorCategoria: cabezasActivas,
+      demandaKgDia,
       diasOcupacion: dias,
-      siguienteNombre: balance.siguiente?.nombre ?? null,
       ndviCargando: ndviE?.status === "loading",
+      siguienteId: null,
+      siguienteNombre: null,
+      sugerirParcelar: false,
+      nParcelasSugeridas: null,
+      haDestino: null,
+      haParcelaSugerida: null,
     });
   }
 
-  result.sort((a, b) => {
-    const da = a.diasOcupacion ?? 9999;
-    const db = b.diasOcupacion ?? 9999;
-    return da - db;
-  });
+  // 2. Ordenar por urgencia (menos días disponibles primero; null al final)
+  lotes.sort((a, b) => (a.diasOcupacion ?? 9999) - (b.diasOcupacion ?? 9999));
 
-  return result;
+  // 3. Asignación greedy: el más urgente elige primero, sin repetir destinos
+  const poolAsignado = new Set();
+
+  for (const lote of lotes) {
+    const balance = calcularBalanceCampo({
+      potreros,
+      ndviById,
+      cabezasPorCategoria: lote.cabezasPorCategoria,
+      clima,
+      potreroActualId: lote.potreroId,
+    });
+
+    // Candidatos: no en uso, no ya asignados a otro lote
+    const candidatos = balance.filas.filter(
+      (f) => !f.enUso && !poolAsignado.has(f.potreroId),
+    );
+    if (candidatos.length === 0) continue;
+
+    // Distancia-ajustada: entre el top-3 por balance, preferir el más cercano
+    const top3 = candidatos.slice(0, 3);
+    if (top3.length > 1) {
+      const centroActual = ringCentroid(lote.potreroActual.positions);
+      top3.sort((a, b) => {
+        const pA = potreros.find((p) => p.id === a.potreroId);
+        const pB = potreros.find((p) => p.id === b.potreroId);
+        return distGrados(centroActual, pA ? ringCentroid(pA.positions) : null)
+          - distGrados(centroActual, pB ? ringCentroid(pB.positions) : null);
+      });
+    }
+
+    const elegido = top3[0];
+    lote.siguienteId = elegido.potreroId;
+    lote.siguienteNombre = elegido.nombre;
+    poolAsignado.add(elegido.potreroId);
+
+    // H.2: ¿el potrero destino es demasiado grande para la carga?
+    const potDest = potreros.find((p) => p.id === elegido.potreroId);
+    if (potDest && lote.demandaKgDia > 0) {
+      const areaDest = leafletRingAreaHectares(potDest.positions);
+      const ndviDest = ndviById[elegido.potreroId]?.status === "ok"
+        ? ndviById[elegido.potreroId]?.meanNdvi : null;
+      const biomasaDest = ndviDest != null ? estimarBiomasaKgMsHa(ndviDest) : null;
+      const nSug = sugerirNParcelasOptimo({
+        areaHa: areaDest,
+        biomasaKgHa: biomasaDest,
+        demandaDiariaKgMs: lote.demandaKgDia,
+        diasOcupacionObjetivo: 2,
+      });
+      // Si el potrero necesita >3 parcelas, el área completa es >3x la óptima
+      if (nSug != null && nSug > 3 && areaDest) {
+        lote.sugerirParcelar = true;
+        lote.nParcelasSugeridas = nSug;
+        lote.haDestino = areaDest.toFixed(1);
+        lote.haParcelaSugerida = (areaDest / nSug).toFixed(1);
+      }
+    }
+  }
+
+  return lotes;
 }
 
 export default function DashboardPastoreo({
@@ -329,6 +405,11 @@ export default function DashboardPastoreo({
                       ? `→ Próximo: ${fila.siguienteNombre}`
                       : "→ No hay próximo potrero listo"}
                   </p>
+                  {fila.sugerirParcelar && fila.nParcelasSugeridas && (
+                    <p style={styles.filaParcelar}>
+                      {`${fila.siguienteNombre} tiene ${fila.haDestino} ha — con tu carga conviene dividirlo en ~${fila.nParcelasSugeridas} franjas (~${fila.haParcelaSugerida} ha c/u) antes de entrar.`}
+                    </p>
+                  )}
                   {onVerDetalle && (
                     <div style={styles.filaAccion}>
                       <button
