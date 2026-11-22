@@ -342,6 +342,35 @@ export default function CentroOperaciones({
             </div>
           ))}
 
+          {r?.calibracion && (
+            <>
+              <h3 style={s.seccion}>Precisión en tu campo</h3>
+              <div style={s.card}>
+                {r.calibracion.pares === 0 ? (
+                  <p style={{ margin: 0, fontSize: 14, color: C.texto, lineHeight: 1.5 }}>
+                    Todavía no hay mediciones para comparar con la estimación satelital. Cada vez que midas un potrero,
+                    Rotia compara lo que estimaba con lo que mediste y, con suficientes datos, se ajusta a tu campo.
+                  </p>
+                ) : (
+                  <>
+                    <p style={{ margin: 0, fontSize: 14, color: C.texto, lineHeight: 1.5 }}>
+                      Comparando {r.calibracion.pares} {r.calibracion.pares === 1 ? "medición" : "mediciones"}, la estimación
+                      se equivoca en promedio <strong>±{fmt(r.calibracion.metricas.mae)} kg MS/ha</strong>
+                      {Math.abs(r.calibracion.metricas.sesgo) > 100
+                        ? ` y tiende a ${r.calibracion.metricas.sesgo > 0 ? "sobreestimar" : "subestimar"} (~${fmt(Math.abs(r.calibracion.metricas.sesgo))} kg)`
+                        : ""}.
+                    </p>
+                    <p style={{ ...s.nota, marginTop: 8 }}>
+                      {r.calibracion.aplicada
+                        ? `Ajuste a tu campo activo. ${r.calibracion.evaluacion.motivo}`
+                        : r.calibracion.evaluacion.motivo}
+                    </p>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+
           {r?.escenarios?.length > 0 && (
             <>
               <h3 style={s.seccion}>¿Y si…?</h3>

@@ -88,3 +88,37 @@ describe("construirPlanCampo (integración, datos sintéticos)", () => {
     expect(r2.estados.B.kgMsHa).toBeGreaterThan(0);
   });
 });
+
+describe("calibración con mediciones (datos sintéticos)", () => {
+  const base = { hoy, potreros, ndviById, movimientos, clima: climaSintetico() };
+
+  test("sin mediciones informa cero pares y no corrige", () => {
+    const r = construirPlanCampo(base);
+    expect(r.calibracion.pares).toBe(0);
+    expect(r.calibracion.aplicada).toBe(false);
+  });
+
+  test("mediciones sistemáticamente más altas activan el ajuste y suben la estimación", () => {
+    const hist = Array.from({ length: 9 }, (_, k) => ({ date: sumarDias(hoy, -85 + k * 10), mean: 0.55 + (k % 3) * 0.04 }));
+    const ndviCal = {
+      ...ndviById,
+      B: { status: "ok", meanNdvi: 0.62, intervalTo: sumarDias(hoy, -3), history: hist },
+      C: { status: "ok", meanNdvi: 0.6, intervalTo: sumarDias(hoy, -3), history: hist },
+    };
+    const b2 = { ...base, ndviById: ndviCal };
+    const sinCal = construirPlanCampo(b2);
+    const mediciones = [];
+    for (let k = 0; k < 14; k++) {
+      const fecha = sumarDias(hoy, -78 + k * 5);
+      const pid = k % 2 === 0 ? "B" : "C";
+      const pred = construirPlanCampo({ ...b2, hoy: fecha }).estados[pid].kgMsHa;
+      mediciones.push({ potrero_id: pid, fecha, metodo: "corte", kg_ms_ha: pred * 1.35 });
+    }
+    const conCal = construirPlanCampo({ ...b2, mediciones });
+    expect(conCal.calibracion.pares).toBe(14);
+    expect(conCal.calibracion.metricas.sesgo).toBeLessThan(0);
+    expect(conCal.calibracion.aplicada).toBe(true);
+    // Potrero A no tiene mediciones: su estimación satelital sube por el ajuste.
+    expect(conCal.estados.A.kgMsHa).toBeGreaterThan(sinCal.estados.A.kgMsHa);
+  });
+});

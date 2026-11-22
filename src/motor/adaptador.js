@@ -11,6 +11,8 @@ import { demandaGrupo } from "./demanda";
 import { estimarEstadoPotrero, disponibilidad, VENTANA_RECONSTRUCCION_DIAS } from "./estadoPotrero";
 import { planConIncertidumbre, compararEscenarios, ESCENARIOS_ESTANDAR } from "./planificador";
 import { derivarRodeo, ocupacionDiaria } from "../utils/motorRodeo";
+import { evaluarCalibracion, metricasError } from "./calibracion";
+import { observacionMedicion } from "./biomasa";
 import { leafletRingAreaHectares, ringCentroid } from "../utils/geo";
 import { sugerirNParcelasOptimo } from "../utils/motorParcelas";
 
@@ -75,8 +77,8 @@ export function construirPlanCampo(d) {
     });
   }
 
-  const potrerosMotor = [];
-  const estados = {};
+  // ── Calibración: cada medición vs lo que el modelo predecía ese día sin conocerla.
+  const ctxPotrero = {};
   for (const p of d.potreros) {
     const recurso = parametrosRecurso(p.tipoPasto, p.parametros);
     const areaHa = leafletRingAreaHectares(p.positions);
@@ -85,11 +87,42 @@ export function construirPlanCampo(d) {
     for (const [f, grupo] of Object.entries(ocupacion[p.id] ?? {})) {
       desap[f] = demandaGrupo(grupo, recurso).kgMsDia / efic;
     }
+    ctxPotrero[p.id] = { recurso, areaHa, desap, obsNdvi: observacionesNdvi(d.ndviById?.[p.id]) };
+  }
+  const pares = [];
+  for (const [pid, meds] of Object.entries(medPorPotrero)) {
+    const ctx = ctxPotrero[pid];
+    if (!ctx) continue;
+    for (const m of meds) {
+      if (m.metodo === "visual") continue;
+      const obs = observacionMedicion(m, ctx.recurso);
+      if (!obs) continue;
+      const pred = estimarEstadoPotrero({
+        hoy: m.fecha, recurso: ctx.recurso, areaHa: ctx.areaHa,
+        observacionesNdvi: ctx.obsNdvi, mediciones: [],
+        climaPorDia, ksPorDia, desaparicionKgDia: ctx.desap,
+      });
+      if (pred.kgMsHa != null && pred.fuenteUltima === "satelite") {
+        pares.push({ fecha: m.fecha, potreroId: pid, predicho: pred.kgMsHa, observado: obs.kgMsHa });
+      }
+    }
+  }
+  const evaluacion = evaluarCalibracion(pares);
+  const correccionSatelite = evaluacion.aceptada ? evaluacion.correccion : null;
+  const calibracion = { pares: pares.length, metricas: metricasError(pares), evaluacion, aplicada: Boolean(correccionSatelite) };
+
+  const potrerosMotor = [];
+  const estados = {};
+  for (const p of d.potreros) {
+    const ctx = ctxPotrero[p.id];
+    if (!ctx) continue;
+    const { recurso, areaHa, desap } = ctx;
     const est = estimarEstadoPotrero({
       hoy, recurso, areaHa,
-      observacionesNdvi: observacionesNdvi(d.ndviById?.[p.id]),
+      observacionesNdvi: ctx.obsNdvi,
       mediciones: medPorPotrero[p.id] ?? [],
       climaPorDia, ksPorDia, desaparicionKgDia: desap,
+      correccionSatelite,
     });
     estados[p.id] = { ...est, areaHa, recurso, nombre: p.name, disponible: disponibilidad(est.kgMsHa, areaHa, recurso) };
     const um = p.ultimoMovimiento;
@@ -127,6 +160,7 @@ export function construirPlanCampo(d) {
     agua: { relativa: bh.aguaRelativa, mm: bh.aguaMm, capacidadMm: capacidad, estimada: historico.length > 0 },
     lluviaProx7Mm: pronostico.slice(0, 7).reduce((s, x) => s + (x.lluviaMm ?? 0), 0),
     inconsistenciasRodeo: rodeo.inconsistencias,
+    calibracion,
   };
 }
 

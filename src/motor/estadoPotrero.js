@@ -9,6 +9,7 @@
  */
 
 import { sumarDias, diasEntre, isoDia } from "./fechas";
+import { aplicarCorreccion } from "./calibracion";
 import { crecimientoDiario, AGUA_UTIL_DEFAULT_MM } from "./crecimiento";
 import {
   observacionMedicion,
@@ -33,6 +34,7 @@ export const VENTANA_RECONSTRUCCION_DIAS = 90;
  *   ksPorDia?: Record<string, number|null>,
  *   desaparicionKgDia?: Record<string, number>,   // kg MS/día retirados del potrero (total)
  *   factorSitio?: number,
+ *   correccionSatelite?: { a: number, b: number } | null,  // calibración local validada
  * }} p
  */
 export function estimarEstadoPotrero(p) {
@@ -40,7 +42,9 @@ export function estimarEstadoPotrero(p) {
   const obs = [];
   for (const o of p.observacionesNdvi ?? []) {
     const r = observacionSatelital(o);
-    if (r) obs.push(r);
+    if (!r) continue;
+    if (p.correccionSatelite) r.kgMsHa = aplicarCorreccion(r.kgMsHa, p.correccionSatelite);
+    obs.push(r);
   }
   for (const m of p.mediciones ?? []) {
     const r = observacionMedicion(m, recurso);

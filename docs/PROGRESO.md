@@ -1,35 +1,35 @@
 # Rotia — registro de avance (para retomar si se corta la sesión)
 
 Rama de trabajo: `bloque-h-asignacion-coordinada` (incluye bloques E–H). No se mergeó a `main`.
-Reglas vigentes: no tocar la base de producción, no desplegar, no gastar dinero.
+Reglas: no tocar la base de producción, no desplegar, no gastar dinero.
+Tests: `CI=true npx react-scripts test --watchAll=false` · Build: `npm run build`
+Demo de UI sin login (solo desarrollo, datos sintéticos): `npm start` → `http://localhost:3000/?demo=1`
 
-## Ciclo 1 — Motor agronómico v2 (en curso)
+## Ciclo 1 — Motor agronómico v2 ✅ (commit 0ee9b83)
+Motores puros en `src/motor/` (recursos, crecimiento + balance hídrico, biomasa + Kalman,
+estado del potrero, demanda NRC, planificador coordinado, escenarios, calibración, intérprete NL).
 
-### Hecho
-- `src/motor/`: motores puros y testeados
-  - `recursos.js` catálogo por tipo de pastura (remanente, entrada, RUE, temperatura, digestibilidad). Valores **provisorios**.
-  - `crecimiento.js` RUE·PAR·fAPAR·fT·fW·fSen + balance hídrico tipo balde (FAO-56). Fallback a tabla mensual.
-  - `biomasa.js` curva NDVI→biomasa, error por método de observación, filtro de Kalman 1D.
-  - `estadoPotrero.js` reconstruye la biomasa actual: última observación + crecimiento con clima real − consumo registrado. Devuelve intervalo p10–p90, confianza y razones.
-  - `demanda.js` consumo NRC (vaca, recría, ternero, preñez, lactancia) a partir de la digestibilidad.
-  - `planificador.js` simulación de todo el campo, asignación coordinada (sin dos lotes en el mismo potrero), déficit, escenarios e incertidumbre (pesimista/central/optimista).
-  - `calibracion.js` MAE/RMSE/sesgo, división temporal calibración/validación, corrección lineal encogida, validación dejando un campo afuera.
-  - `parserOperaciones.js` intérprete de frases ("Pasé las 40 vaquillonas del lote 2 al potrero 6").
-- `utils/motorRodeo.js`: orden por fecha, transferencias entre lotes (incluye las salidas históricas sin entrada) e inconsistencias reportadas.
-- Tests: 51 en verde (`CI=true npx react-scripts test --watchAll=false`).
+## Ciclo 2 — Integración, datos e investigación ✅ (commits 9f9e098, ed28943)
+- Pantalla **Hoy** (`CentroOperaciones.jsx`) reemplaza Dashboard + PanelRecomendaciones.
+- Mapa, ficha y Hoy comparten un único cálculo (`construirPlanCampo` en MapaPotrero).
+- Clima: Open-Meteo forecast con `past_days=92` (radiación, ET0, temp, lluvia) en una llamada.
+- Transferencias como par salida+entrada (`utils/eventos.js`), lectura paginada de movimientos.
+- Medición de pasto y observación como eventos (`tipo: medicion | observacion`) → sin migración.
+- Parámetros ajustados con `docs/investigacion/bibliografia-agronomica.md`.
+- Edge function NDVI corregida en código (máscara SCL, 10 m, píxeles válidos, mediana). **Falta desplegarla (decisión del dueño).**
+- Verificado en navegador (modo demo): registro NL, transferencia, medición, sin errores de consola.
 
-### Errores encontrados en la auditoría (estado)
-- [x] Las salidas hacia otro lote no generaban la entrada en el destino → arreglado en la derivación (pendiente: guardar el par al registrar).
-- [ ] Los movimientos se leen sin paginar (Supabase corta en 1000 filas).
-- [ ] La edge function de NDVI no enmascara nubes (solo excluye agua, SCL 6) y usa píxel de ~100 m (resx 0.001°).
-- [ ] El evento "foto" guarda solo el nombre del archivo, no la imagen.
-- [ ] Hay dos sistemas de categorías (`CATEGORIAS_HACIENDA` con EV, sin uso, y `CATEGORIA_HACIENDA_OPTIONS`).
-- [ ] Las tablas principales (campos, potreros, eventos, parcelas, aguadas) no están en las migraciones.
-- [ ] El balance viejo alerta cuando crecimiento < demanda aunque haya stock de pasto (genera falsas alarmas en invierno).
+## Errores de auditoría
+- [x] Salidas a otro lote sin entrada en destino
+- [x] Lectura de movimientos truncada a 1000 filas
+- [x] NDVI sin máscara de nubes / píxel de 100 m (código; falta deploy)
+- [x] Balance viejo con falsas alarmas (reemplazado)
+- [x] Categorías duplicadas y constantes muertas
+- [ ] Evento "foto" guarda solo el nombre del archivo (requiere Supabase Storage: decisión de costo/infra)
+- [ ] Tablas principales fuera de migraciones (no se pudo leer el esquema: la anon key no permite introspección y no hay Docker para `db dump`)
 
-### Próximo
-1. Clima: pedir a Open-Meteo radiación, ET0, mín/máx.
-2. Integrar el motor v2 en la UI ("Hoy" = centro de operaciones) con explicación e incertidumbre.
-3. Migraciones nuevas (mediciones, recursos por potrero, suelo) — solo archivos, no aplicar.
-4. Registro de transferencias como par, paginación, NDVI con máscara de nubes.
-5. Ajustar los parámetros con la investigación bibliográfica (`docs/investigacion/`).
+## Ciclo 3 — en curso
+1. Calibración visible: comparar mediciones vs predicción (sin usar esa medición), MAE/RMSE/sesgo, corrección automática solo si mejora en validación temporal.
+2. Offline: cola de eventos con id generado en el cliente (reintento idempotente), caché de datos del campo, PWA.
+3. Migraciones (solo archivos): parámetros por potrero/campo, historial de recomendaciones, calibraciones versionadas.
+4. Entregables en `docs/` (diagnóstico, arquitectura, roadmap, validación, costos).
