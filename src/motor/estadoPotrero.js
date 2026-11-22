@@ -16,6 +16,7 @@ import {
   predecir,
   corregir,
   intervalo,
+  estadoInicial,
   BIOMASA_MIN,
 } from "./biomasa";
 
@@ -38,7 +39,7 @@ export function estimarEstadoPotrero(p) {
   const { hoy, recurso, areaHa } = p;
   const obs = [];
   for (const o of p.observacionesNdvi ?? []) {
-    const r = observacionSatelital(o, recurso);
+    const r = observacionSatelital(o);
     if (r) obs.push(r);
   }
   for (const m of p.mediciones ?? []) {
@@ -66,7 +67,7 @@ export function estimarEstadoPotrero(p) {
   }
 
   const primera = enVentana[0];
-  let estado = { x: primera.kgMsHa, P: primera.sigma ** 2 };
+  let estado = estadoInicial(primera);
   let ultimaObs = primera;
   const porFecha = new Map();
   for (const o of enVentana.slice(1)) {

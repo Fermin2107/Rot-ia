@@ -279,6 +279,61 @@ export async function persistirClimaHistorial(supabase, p) {
   }
 }
 
+const DAILY_MOTOR = [
+  "precipitation_sum",
+  "temperature_2m_mean",
+  "shortwave_radiation_sum",
+  "et0_fao_evapotranspiration",
+].join(",");
+
+/**
+ * Serie diaria para el motor v2 en una sola llamada: últimos 92 días + 16 de
+ * pronóstico (endpoint forecast con past_days, sin el atraso del archivo).
+ * @returns {Promise<{ historico: Array<object>, pronostico: Array<object>, fuente: string } | null>}
+ */
+export async function getClimaDiarioMotor(lat, lng) {
+  return withCache("getClimaDiarioMotor", lat, lng, "92_16", async () => {
+    try {
+      const params = new URLSearchParams({
+        latitude: String(lat),
+        longitude: String(lng),
+        daily: DAILY_MOTOR,
+        past_days: "92",
+        forecast_days: "16",
+        timezone: TZ_AR,
+      });
+      const res = await fetch(`${FORECAST_URL}?${params}`);
+      if (!res.ok) {
+        console.error("Open-Meteo motor HTTP", res.status);
+        return null;
+      }
+      const json = await res.json();
+      const d = json.daily;
+      if (!Array.isArray(d?.time)) return null;
+      const num = (arr, i) => {
+        const v = Array.isArray(arr) ? arr[i] : null;
+        return v != null && Number.isFinite(Number(v)) ? Number(v) : null;
+      };
+      const hoy = toIsoDateLocalAr(new Date());
+      const filas = d.time.map((fecha, i) => ({
+        fecha,
+        lluviaMm: num(d.precipitation_sum, i) ?? 0,
+        tempMedia: num(d.temperature_2m_mean, i),
+        radiacionMJ: num(d.shortwave_radiation_sum, i),
+        et0Mm: num(d.et0_fao_evapotranspiration, i),
+      }));
+      return {
+        historico: filas.filter((f) => f.fecha < hoy),
+        pronostico: filas.filter((f) => f.fecha >= hoy),
+        fuente: "open-meteo",
+      };
+    } catch (e) {
+      console.error("getClimaDiarioMotor", e);
+      return null;
+    }
+  });
+}
+
 /**
  * Paquete climático para el motor: histórico reciente + pronóstico.
  * Si falla Open-Meteo, retorna nulls (el motor usa fallback estacional).

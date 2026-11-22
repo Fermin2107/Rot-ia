@@ -242,14 +242,20 @@ function elegirDestino(pots, actual, lote, fecha) {
 }
 
 /**
- * Corre tres escenarios para expresar la incertidumbre: pesimista (biomasa
- * baja del intervalo y crecimiento −30%), central y optimista (+30%).
+ * Corre tres escenarios para expresar la incertidumbre: pesimista, central y
+ * optimista. Combinar dos extremos p10 (biomasa y crecimiento) daría un caso
+ * mucho menos probable que p10; con ~0.9σ en biomasa y ±15% de crecimiento el
+ * conjunto se aproxima a un intervalo 10–90% si ambos errores son independientes.
  */
+export const SESGO_ESCENARIO = 0.9;
+export const VARIACION_CRECIMIENTO_ESCENARIO = 0.15;
+
 export function planConIncertidumbre(input) {
   const base = input.opciones ?? {};
+  const fc = base.factorCrecimiento ?? 1;
   const central = simularCampo(input);
-  const pes = simularCampo({ ...input, opciones: { ...base, sesgoBiomasa: -1.28, factorCrecimiento: (base.factorCrecimiento ?? 1) * 0.7 } });
-  const opt = simularCampo({ ...input, opciones: { ...base, sesgoBiomasa: 1.28, factorCrecimiento: (base.factorCrecimiento ?? 1) * 1.3 } });
+  const pes = simularCampo({ ...input, opciones: { ...base, sesgoBiomasa: -SESGO_ESCENARIO, factorCrecimiento: fc * (1 - VARIACION_CRECIMIENTO_ESCENARIO) } });
+  const opt = simularCampo({ ...input, opciones: { ...base, sesgoBiomasa: SESGO_ESCENARIO, factorCrecimiento: fc * (1 + VARIACION_CRECIMIENTO_ESCENARIO) } });
   const lotes = central.lotes.map((l) => {
     const lp = pes.lotes.find((x) => x.id === l.id);
     const lo = opt.lotes.find((x) => x.id === l.id);

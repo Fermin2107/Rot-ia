@@ -1,10 +1,11 @@
 import { sumarDias, diasEntre, estacionDe } from "../fechas";
-import { RECURSOS, parametrosRecurso } from "../recursos";
+import { RECURSOS, parametrosRecurso, alturaAKgMsHa } from "../recursos";
 import {
   factorTemperatura,
   pasoBalanceHidrico,
   correrBalanceHidrico,
   crecimientoDiario,
+  fAparDesdeNdvi,
 } from "../crecimiento";
 import {
   ndviABiomasa,
@@ -65,7 +66,7 @@ describe("crecimiento", () => {
     expect(r.porDia[r.porDia.length - 1].ks).toBeLessThan(0.5);
   });
 
-  test("tasas de crecimiento en órdenes de magnitud plausibles", () => {
+  test("magnitudes coherentes con INTA Balcarce: pico primaveral alto, invierno 5–10", () => {
     const primavera = crecimientoDiario({
       fecha: "2026-10-15", recurso: festuca, clima: { radiacionMJ: 22, tempMedia: 16 }, ks: 1, biomasa: 1800,
     });
@@ -76,6 +77,13 @@ describe("crecimiento", () => {
     expect(primavera.kgHaDia).toBeGreaterThan(25);
     expect(primavera.kgHaDia).toBeLessThan(100);
     expect(invierno.kgHaDia).toBeLessThan(primavera.kgHaDia / 3);
+    expect(invierno.kgHaDia).toBeGreaterThan(3);
+    expect(invierno.kgHaDia).toBeLessThan(12);
+    const noviembre = crecimientoDiario({
+      fecha: "2026-11-15", recurso: festuca, clima: { radiacionMJ: 25, tempMedia: 17 }, ks: 1, biomasa: 2200,
+    });
+    expect(noviembre.kgHaDia).toBeGreaterThan(70);
+    expect(noviembre.kgHaDia).toBeLessThan(110);
   });
 
   test("sin agua no hay crecimiento y cerca del techo se frena", () => {
@@ -89,16 +97,31 @@ describe("crecimiento", () => {
   test("sin radiación usa la tabla mensual sin duplicar el efecto temperatura", () => {
     const r = crecimientoDiario({ fecha: "2026-07-10", recurso: festuca, clima: { tempMedia: 6 }, ks: 1, biomasa: 1500 });
     expect(r.metodo).toBe("tabla");
-    expect(r.kgHaDia).toBeCloseTo(5, 5);
+    expect(r.kgHaDia).toBeCloseTo(7, 5);
   });
 });
 
 describe("biomasa", () => {
-  test("curva NDVI→biomasa monótona y con inversa consistente", () => {
-    const a = ndviABiomasa(0.4, festuca, "2026-10-01");
-    const b = ndviABiomasa(0.6, festuca, "2026-10-01");
+  test("curva NDVI→biomasa monótona, con inversa y saturación ~3000 kg en NDVI 0.8", () => {
+    const a = ndviABiomasa(0.4);
+    const b = ndviABiomasa(0.6);
     expect(b).toBeGreaterThan(a);
-    expect(biomasaANdvi(b, festuca, "2026-10-01")).toBeCloseTo(0.6, 3);
+    expect(biomasaANdvi(b)).toBeCloseTo(0.6, 3);
+    expect(ndviABiomasa(0.8)).toBeGreaterThan(2800);
+    expect(ndviABiomasa(0.8)).toBeLessThan(3200);
+  });
+
+  test("lectura saturada no baja una estimación más alta", () => {
+    const obs = observacionSatelital({ ndvi: 0.85, fecha: "2026-10-01" });
+    expect(obs.saturado).toBe(true);
+    expect(corregir({ x: 3800, P: 300 ** 2 }, obs).x).toBe(3800);
+    expect(corregir({ x: 2000, P: 300 ** 2 }, obs).x).toBeGreaterThan(2000);
+  });
+
+  test("fPAR de Oyarzabal: 0 con suelo desnudo y tope 0,95", () => {
+    expect(fAparDesdeNdvi(0.2)).toBe(0);
+    expect(fAparDesdeNdvi(0.95)).toBe(0.95);
+    expect(fAparDesdeNdvi(0.8)).toBeCloseTo((9 - 1.55) / (11.62 - 1.55), 5);
   });
 
   test("NDVI saturado y pocos píxeles aumentan la incertidumbre", () => {
@@ -110,7 +133,8 @@ describe("biomasa", () => {
 
   test("altura con regla se convierte con kg MS/cm del recurso", () => {
     const m = observacionMedicion({ fecha: "2026-10-01", metodo: "regla", alturaCm: 10 }, festuca);
-    expect(m.kgMsHa).toBe(10 * festuca.kgMsPorCm);
+    expect(m.kgMsHa).toBeCloseTo(alturaAKgMsHa(10, festuca), 6);
+    expect(m.kgMsHa).toBeCloseTo(137.8 * 10 + 774, 6);
   });
 
   test("el filtro pondera más la fuente más precisa", () => {

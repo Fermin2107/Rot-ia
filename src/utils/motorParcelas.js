@@ -28,13 +28,15 @@ export function sugerirNParcelasOptimo({
   biomasaKgHa,
   demandaDiariaKgMs: demanda,
   diasOcupacionObjetivo = 2,
+  remanenteKgHa = BIOMASA_REMANENTE_OBJETIVO_KG_MS_HA,
+  eficiencia = COEFICIENTE_UTILIZACION,
 }) {
   if (!areaHa || !(areaHa > 0)) return null;
   if (!(demanda > 0)) return null;
-  const biomasaDisp = Math.max(0, (biomasaKgHa ?? 0) - BIOMASA_REMANENTE_OBJETIVO_KG_MS_HA);
+  const biomasaDisp = Math.max(0, (biomasaKgHa ?? 0) - remanenteKgHa);
   if (biomasaDisp <= 0) return null;
 
-  const supParcela = (demanda * diasOcupacionObjetivo) / (biomasaDisp * COEFICIENTE_UTILIZACION);
+  const supParcela = (demanda * diasOcupacionObjetivo) / (biomasaDisp * eficiencia);
   if (!Number.isFinite(supParcela) || supParcela <= 0) return null;
 
   const n = Math.round(areaHa / supParcela);

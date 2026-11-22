@@ -19,7 +19,7 @@ describe("planificador coordinado", () => {
   test("dos lotes nunca reciben el mismo potrero destino el mismo día", () => {
     const r = simularCampo({
       hoy,
-      potreros: [potrero("A", 1700, 0), potrero("B", 1700, 0.001), potrero("C", 3000, 0.002), potrero("D", 2900, 0.01)],
+      potreros: [potrero("A", 1450, 0), potrero("B", 1450, 0.001), potrero("C", 3000, 0.002), potrero("D", 2900, 0.01)],
       lotes: [
         { id: "L1", potreroId: "A", grupo: { vaca_cria: 60 } },
         { id: "L2", potreroId: "B", grupo: { vaca_cria: 60 } },
@@ -36,7 +36,7 @@ describe("planificador coordinado", () => {
     const r = simularCampo({
       hoy,
       potreros: [potrero("A", 2500, 0), potrero("B", 3000, 0.002)],
-      lotes: [{ id: "L1", potreroId: "A", grupo: { vaca_cria: 50 } }],
+      lotes: [{ id: "L1", potreroId: "A", grupo: { vaca_cria: 120 } }],
       climaFuturo: climaPrimavera(),
       opciones: { horizonteDias: 30 },
     });
@@ -51,7 +51,7 @@ describe("planificador coordinado", () => {
   test("prefiere el potrero cercano entre opciones de pasto similar", () => {
     const r = simularCampo({
       hoy,
-      potreros: [potrero("A", 1550, 0), potrero("Lejos", 3000, 0.1), potrero("Cerca", 2950, 0.001)],
+      potreros: [potrero("A", 1420, 0), potrero("Lejos", 3000, 0.1), potrero("Cerca", 2950, 0.001)],
       lotes: [{ id: "L1", potreroId: "A", grupo: { vaca_cria: 40 } }],
       climaFuturo: climaPrimavera(),
       opciones: { horizonteDias: 3 },
@@ -63,7 +63,7 @@ describe("planificador coordinado", () => {
     const r = simularCampo({
       hoy,
       potreros: [
-        potrero("A", 1550, 0),
+        potrero("A", 1420, 0),
         potrero("Recien", 3200, 0.001, { ultimaSalida: sumarDias(hoy, -5) }),
         potrero("Listo", 2800, 0.003, { ultimaSalida: sumarDias(hoy, -40) }),
       ],
@@ -90,7 +90,7 @@ describe("planificador coordinado", () => {
     const r = planConIncertidumbre({
       hoy,
       potreros: [potrero("A", 2600, 0), potrero("B", 3000, 0.002), potrero("C", 3000, 0.003)],
-      lotes: [{ id: "L1", potreroId: "A", grupo: { vaca_cria: 50 } }],
+      lotes: [{ id: "L1", potreroId: "A", grupo: { vaca_cria: 120 } }],
       climaFuturo: climaPrimavera(),
       opciones: { horizonteDias: 40 },
     });

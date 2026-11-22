@@ -82,6 +82,45 @@ export function derivarRodeo(movimientos) {
   return { estado, inconsistencias, desdePorPotrero };
 }
 
+/**
+ * Hacienda presente en cada potrero al final de cada día del rango.
+ * @param {Array<object>} movimientos mismos registros que derivarRodeo
+ * @param {string} desde YYYY-MM-DD
+ * @param {string} hasta YYYY-MM-DD (inclusive)
+ * @returns {{ [potreroId: string]: { [fecha: string]: { [categoria: string]: number } } }}
+ */
+export function ocupacionDiaria(movimientos, desde, hasta) {
+  const out = {};
+  if (!Array.isArray(movimientos) || !desde || !hasta) return out;
+  const diaDe = (f) => new Date(f).toLocaleDateString("en-CA");
+  const porDia = new Map();
+  for (const m of movimientos) {
+    if (!m?.fecha) continue;
+    const k = diaDe(m.fecha);
+    if (!porDia.has(k)) porDia.set(k, []);
+    porDia.get(k).push(m);
+  }
+  const previos = movimientos.filter((m) => m?.fecha && diaDe(m.fecha) < desde);
+  let acumulados = previos;
+  let estado = derivarRodeo(acumulados).estado;
+  const fin = new Date(`${hasta}T12:00:00Z`).getTime();
+  for (let t = new Date(`${desde}T12:00:00Z`).getTime(); t <= fin; t += 86400000) {
+    const f = new Date(t).toISOString().slice(0, 10);
+    const delDia = porDia.get(f);
+    if (delDia) {
+      acumulados = acumulados.concat(delDia);
+      estado = derivarRodeo(acumulados).estado;
+    }
+    for (const [pid, cats] of Object.entries(estado)) {
+      const activos = Object.fromEntries(Object.entries(cats).filter(([, n]) => n > 0));
+      if (Object.keys(activos).length === 0) continue;
+      if (!out[pid]) out[pid] = {};
+      out[pid][f] = activos;
+    }
+  }
+  return out;
+}
+
 /** Compatibilidad: sólo el estado por potrero. */
 export function calcularEstadoRodeo(movimientos) {
   return derivarRodeo(movimientos).estado;

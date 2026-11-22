@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
-import { TIPOS_PASTO_OPTIONS, EVENTO_TIPOS, PARCELAS_MIN, PARCELAS_MAX } from "../constants";
+import { TIPOS_PASTO_OPTIONS, EVENTO_TIPOS, EVENTO_TIPOS_EXTRA, PARCELAS_MIN, PARCELAS_MAX } from "../constants";
 import { sugerirProximaParcela, sugerirNParcelasOptimo } from "../utils/motorParcelas";
 import { leafletRingAreaHectares } from "../utils/geo";
-import { estimarBiomasaKgMsHa } from "../utils/motorBiomasa";
-import { demandaDiariaKgMs } from "../utils/motorBalance";
+import { demandaGrupo } from "../motor/demanda";
+import { recursoDe, EFICIENCIA_COSECHA } from "../motor/recursos";
 import {
   labelTipoPasto,
   isKnownTipoPastoId,
@@ -412,19 +412,62 @@ function leafletRingFromParcelPositions(positions) {
   return out;
 }
 
+const fmtKg = (n) => Math.round(n).toLocaleString("es-AR");
+
+function TarjetaPasto({ estado, onMedir }) {
+  const colores = { alta: ["#e3f3e5", "#2f6a3a"], media: ["#fff8e1", "#8a5a00"], baja: ["#fff1e8", "#b4441b"] };
+  const [bg, fg] = colores[estado?.confianza] ?? ["#f4f8f2", "#5a7058"];
+  return (
+    <div style={styles.sheetCard}>
+      <span style={styles.sheetCardLabel}>Pasto estimado</span>
+      {estado?.kgMsHa != null ? (
+        <>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+            <strong style={{ fontSize: 22, color: "#1f3d28" }}>{fmtKg(estado.kgMsHa)}</strong>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "#5a7058" }}>kg MS/ha</span>
+            <span style={{ fontSize: 12, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: bg, color: fg }}>
+              confianza {estado.confianza}
+            </span>
+          </div>
+          <p style={{ margin: "4px 0 0", fontSize: 13, color: "#4a6652", lineHeight: 1.45 }}>
+            Rango probable {fmtKg(estado.p10)}–{fmtKg(estado.p90)} · aprovechables ~{fmtKg(estado.disponible?.kgMsTotal ?? 0)} kg MS
+            sobre {fmtKg(estado.recurso.remanenteKgHa)} de remanente.
+            {estado.crecimientoRecienteKgHaDia != null ? ` Crece ~${fmtKg(estado.crecimientoRecienteKgHaDia)} kg MS/ha/día.` : ""}
+          </p>
+          <p style={{ margin: "4px 0 0", fontSize: 12, color: "#5a7058" }}>{estado.razones?.[0]}</p>
+        </>
+      ) : (
+        <p style={{ margin: "4px 0 0", fontSize: 13, color: "#4a6652" }}>
+          Sin imagen satelital limpia ni medición reciente.
+        </p>
+      )}
+      {onMedir && (
+        <button type="button" onClick={onMedir} style={{
+          marginTop: 10, minHeight: 44, padding: "0 14px", borderRadius: 10, border: "1px solid #3d7f49",
+          background: "#fff", color: "#3d7f49", fontSize: 14, fontWeight: 700, cursor: "pointer",
+        }}>
+          📏 Medir pasto acá
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ParcelasTab({
   potrero, parcelas, ndviByParcela, selectedParcela, onSelectParcela, onCrearParcelas, onEliminarParcelas,
-  ndviBiomasa = null, rodeoActualPorCategoria = {},
+  estadoPasto = null, rodeoActualPorCategoria = {},
 }) {
-  // Sugerencia de N parcelas basada en biomasa y hacienda derivada
+  // Sugerencia de N parcelas: franjas de ~2 días con la hacienda actual del potrero.
   const areaHa = leafletRingAreaHectares(potrero.positions);
-  const biomasaKgHa = ndviBiomasa != null ? estimarBiomasaKgMsHa(ndviBiomasa) : null;
-  const { demandaKgDia } = demandaDiariaKgMs(rodeoActualPorCategoria);
+  const recurso = estadoPasto?.recurso ?? recursoDe(potrero.tipoPasto);
+  const demandaKgDia = demandaGrupo(rodeoActualPorCategoria, recurso).kgMsDia;
   const nSugerido = sugerirNParcelasOptimo({
     areaHa,
-    biomasaKgHa,
+    biomasaKgHa: estadoPasto?.kgMsHa ?? null,
     demandaDiariaKgMs: demandaKgDia,
     diasOcupacionObjetivo: 2,
+    remanenteKgHa: recurso.remanenteKgHa,
+    eficiencia: EFICIENCIA_COSECHA.franja_diaria,
   });
 
   const [nStr, setNStr] = useState(() => nSugerido != null ? String(nSugerido) : "3");
@@ -472,8 +515,8 @@ function ParcelasTab({
               padding: "8px 10px",
             }}>
               Sugerido: <strong>{nSugerido} parcelas</strong> para ~2 días de ocupación por parcela
-              {demandaKgDia > 0 && biomasaKgHa
-                ? ` con ${Math.round(demandaKgDia)} kg MS/día y ${Math.round(biomasaKgHa)} kg MS/ha estimados`
+              {demandaKgDia > 0 && estadoPasto?.kgMsHa
+                ? ` con ${Math.round(demandaKgDia)} kg MS/día y ${Math.round(estadoPasto.kgMsHa)} kg MS/ha estimados`
                 : ""}
               . Podés ajustar.
             </p>
@@ -622,8 +665,9 @@ export default function PotreroSheet({
   onEliminarParcelas,
   selectedParcela = null,
   onSelectParcela,
-  ndviBiomasa = null,
+  estadoPasto = null,
   rodeoActualPorCategoria = {},
+  onMedirPasto,
 }) {
   const [ndviHistorialRows, setNdviHistorialRows] = useState([]);
   const [ndviHistorialLoading, setNdviHistorialLoading] = useState(false);
@@ -756,6 +800,7 @@ export default function PotreroSheet({
                 </button>
               </div>
             )}
+            <TarjetaPasto estado={estadoPasto} onMedir={onMedirPasto} />
             <div style={styles.sheetCard}>
               <span style={styles.sheetCardLabel}>Estado NDVI</span>
               {!ndviEntry || ndviEntry.status === "loading" ? (
@@ -890,7 +935,7 @@ export default function PotreroSheet({
               <p style={styles.historialEmpty}>Todavía no hay eventos en este potrero.</p>
             )}
             {!historialLoading && !historialError && historialRows.map((ev) => {
-              const tipoLabel = EVENTO_TIPOS.find((t) => t.id === ev.tipo)?.label ?? ev.tipo;
+              const tipoLabel = [...EVENTO_TIPOS, ...EVENTO_TIPOS_EXTRA].find((t) => t.id === ev.tipo)?.label ?? ev.tipo;
               const descMov =
                 ev.tipo === "movimiento"
                   ? formatMovimientoHistorialLine(
@@ -935,7 +980,7 @@ export default function PotreroSheet({
             onSelectParcela={onSelectParcela}
             onCrearParcelas={onCrearParcelas}
             onEliminarParcelas={onEliminarParcelas}
-            ndviBiomasa={ndviBiomasa}
+            estadoPasto={estadoPasto}
             rodeoActualPorCategoria={rodeoActualPorCategoria}
           />
         )}

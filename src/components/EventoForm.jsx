@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { EVENTO_TIPOS } from "../constants";
-import { CATEGORIA_HACIENDA_OPTIONS } from "../utils/formatters";
+import { EVENTO_TIPOS, EVENTO_TIPOS_EXTRA } from "../constants";
+import { CATEGORIA_HACIENDA_OPTIONS, METODO_MEDICION_LABEL } from "../utils/formatters";
+
+const TIPOS_FORM = [...EVENTO_TIPOS, ...EVENTO_TIPOS_EXTRA];
 
 const styles = {
   eventoBackdrop: {
@@ -79,8 +81,11 @@ export default function EventoForm({
   parcelaIdInicial = null,
   potreros = [],
   rodeoActualPorCategoria = {},
+  tipoInicial = null,
 }) {
-  const [tipo, setTipo] = useState(null);
+  const [tipo, setTipo] = useState(tipoInicial);
+  const [metodo, setMetodo] = useState("regla");
+  const [valorMedicion, setValorMedicion] = useState("");
   const [mm, setMm] = useState("");
   const [producto, setProducto] = useState("");
   const [dosis, setDosis] = useState("");
@@ -115,7 +120,8 @@ export default function EventoForm({
     (tipo === "lluvia" && mm !== "") ||
     (tipo === "fertilizacion" && producto.trim() !== "" && dosis !== "") ||
     (tipo === "movimiento" && cantidad !== "" && categoria !== "") ||
-    (tipo === "foto")
+    (tipo === "medicion" && Number(valorMedicion) > 0) ||
+    (tipo === "observacion" && nota.trim() !== "")
   );
 
   const handleSave = () => {
@@ -125,6 +131,15 @@ export default function EventoForm({
         ? { tipo: "salida_campo", motivo: destinoMotivo }
         : { tipo: "lote", potreroId: destinoPotreroId })
       : undefined;
+    if (tipo === "medicion") {
+      const v = Number(valorMedicion);
+      onSave(tipo, metodo === "regla" ? { metodo, alturaCm: v, nota } : { metodo, kgMsHa: v, nota });
+      return;
+    }
+    if (tipo === "observacion") {
+      onSave(tipo, { nota: nota.trim() });
+      return;
+    }
     onSave(tipo, {
       mm,
       producto,
@@ -151,7 +166,7 @@ export default function EventoForm({
         </div>
 
         <div style={styles.tipoGrid}>
-          {EVENTO_TIPOS.map((t) => (
+          {TIPOS_FORM.filter((t) => t.id !== "foto").map((t) => (
             <button
               key={t.id}
               type="button"
@@ -276,6 +291,40 @@ export default function EventoForm({
                 </select>
               </>
             )}
+          </div>
+        )}
+
+        {tipo === "medicion" && (
+          <div style={styles.fieldsSection}>
+            <label style={styles.fieldLabel}>Cómo mediste</label>
+            <div style={{ ...styles.toggleRow, flexWrap: "wrap" }}>
+              {Object.entries(METODO_MEDICION_LABEL).map(([id, label]) => (
+                <button key={id} type="button"
+                  style={{ ...styles.toggleBtn, flex: "1 1 45%", ...(metodo === id ? styles.toggleBtnActive : {}) }}
+                  onClick={() => setMetodo(id)}>{label}</button>
+              ))}
+            </div>
+            <label style={{ ...styles.fieldLabel, marginTop: "10px" }}>
+              {metodo === "regla" ? "Altura promedio (cm)" : "Pasto (kg MS/ha)"}
+            </label>
+            <input autoFocus type="number" min="0" step="0.5" inputMode="decimal"
+              placeholder={metodo === "regla" ? "Ej. 12" : "Ej. 2400"}
+              value={valorMedicion} onChange={(e) => setValorMedicion(e.target.value)} style={styles.fieldInput} />
+            <p style={{ fontSize: "12px", color: "#5a7058", margin: "6px 0 0", lineHeight: 1.45 }}>
+              {metodo === "regla"
+                ? "Promedio de 20–30 lecturas en zigzag, a la altura de la hoja sin estirarla."
+                : metodo === "visual"
+                  ? "Estimación a ojo: sirve, pero pesa menos que una medición."
+                  : "Valor en kg de materia seca por hectárea, medido a ras del suelo."}
+            </p>
+          </div>
+        )}
+
+        {tipo === "observacion" && (
+          <div style={styles.fieldsSection}>
+            <label style={styles.fieldLabel}>Qué viste</label>
+            <input autoFocus type="text" placeholder="Ej. Aguada con poco caudal, pasto encañado"
+              value={nota} onChange={(e) => setNota(e.target.value)} style={styles.fieldInput} />
           </div>
         )}
 

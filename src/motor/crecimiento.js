@@ -16,17 +16,21 @@ import { mesDe } from "./fechas";
 
 export const FRACCION_PAR = 0.48;
 
-/** Kc de pastura para FAO-56 (rango tabulado ~0.75–1.05 según manejo). */
+/** Kc de pastura activa ≈ 1 según FAO-56 (no verificado en el informe): provisorio. */
 export const KC_PASTURA = 0.95;
 
-/** Fracción de agua útil por debajo de la cual empieza el estrés (p de FAO-56). */
-export const P_AGOTAMIENTO = 0.5;
+/** p de FAO-56 (tabla 22): fracción del agua útil que se agota sin estrés. Pastura 0,60 [V]. */
+export const P_AGOTAMIENTO = 0.6;
 
 /** Agua útil por defecto (mm) si el campo no cargó suelo. */
 export const AGUA_UTIL_DEFAULT_MM = 120;
 
-/** Fallback sin radiación: tasa potencial mensual ene..dic (kg MS/ha/d). */
-export const TASA_POTENCIAL_MENSUAL = [25, 22, 18, 12, 8, 5, 5, 8, 15, 22, 28, 28];
+/**
+ * Fallback sin radiación: tasa mensual ene..dic (kg MS/ha/d) de pastura mejorada.
+ * Sólo el pico (~90 oct–nov) y el mínimo invernal (5–10) están verificados
+ * (Agnusdei 2001 [V]); los meses intermedios son interpolación provisoria.
+ */
+export const TASA_POTENCIAL_MENSUAL = [45, 40, 38, 28, 15, 8, 7, 14, 40, 80, 85, 60];
 
 const clamp01 = (x) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 
@@ -38,10 +42,11 @@ export function factorTemperatura(t, { tBase, tOpt1, tOpt2, tMax }) {
   return (tMax - t) / (tMax - tOpt2);
 }
 
-/** fAPAR ≈ 1.1638·NDVI − 0.1426 (relación lineal usada en modelos RUE), acotado. */
+/** fPAR desde NDVI: SR = (1+N)/(1−N); (SR − 1,55)/(11,62 − 1,55), tope 0,95 (Oyarzabal 2011 [V]). */
 export function fAparDesdeNdvi(ndvi) {
-  if (ndvi == null || !Number.isFinite(ndvi)) return null;
-  return Math.min(0.95, Math.max(0, 1.1638 * ndvi - 0.1426));
+  if (ndvi == null || !Number.isFinite(ndvi) || ndvi >= 1) return null;
+  const sr = (1 + ndvi) / (1 - ndvi);
+  return Math.min(0.95, Math.max(0, (sr - 1.55) / (11.62 - 1.55)));
 }
 
 /**
@@ -71,8 +76,10 @@ export function factorSenescencia(biomasa, recurso) {
  * @returns {{ aguaMm: number, ks: number, etrMm: number, excesoMm: number }}
  */
 export function pasoBalanceHidrico(aguaMm, dia, capacidadMm = AGUA_UTIL_DEFAULT_MM) {
+  // Estrés cuando el agotamiento supera p·TAW, es decir agua relativa < 1 − p.
+  const umbral = 1 - P_AGOTAMIENTO;
   const rel = capacidadMm > 0 ? aguaMm / capacidadMm : 0;
-  const ks = rel >= P_AGOTAMIENTO ? 1 : clamp01(rel / P_AGOTAMIENTO);
+  const ks = rel >= umbral ? 1 : clamp01(rel / umbral);
   const etc = Math.max(0, Number(dia.et0Mm) || 0) * KC_PASTURA;
   const etr = Math.min(aguaMm, etc * ks);
   let agua = aguaMm - etr + Math.max(0, Number(dia.lluviaMm) || 0);
