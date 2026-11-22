@@ -37,6 +37,6 @@ estado del potrero, demanda NRC, planificador coordinado, escenarios, calibraci�
 
 ## Pendiente / siguiente (ver docs/informe-rotia.md §4 y §12)
 1. Decisiones del dueño: desplegar edge function NDVI, aplicar migración v2 (y revisar CHECK de eventos.tipo).
-2. Caché de NDVI en servidor (costo/escala Copernicus).
+2. ~~Caché de NDVI~~ hecho (lee ndvi_historial; Copernicus solo si > 5 días).
 3. Historial de recomendaciones + aviso "no coincidió".
 4. Push, roles, exportes, fotos con Storage, partir MapaPotrero.jsx.

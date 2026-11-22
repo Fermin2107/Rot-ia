@@ -72,7 +72,7 @@ Principios: motores **puros y testeables**, unidades documentadas (kg MS/ha, kg 
 | 1 | **Desplegar la edge function NDVI corregida** | Hoy las nubes contaminan todo el motor | Decisión del dueño |
 | 2 | Aplicar `20261122100000_motor_v2.sql` y verificar el CHECK de `eventos.tipo` | Sin eso las mediciones pueden fallar en producción | Decisión del dueño |
 | 3 | Validación a campo (§10) | Ningún parámetro está calibrado con datos propios | Productores |
-| 4 | Caché de NDVI en servidor: llamar a Copernicus solo si la última lectura tiene > 5 días | Hoy se pide NDVI de cada potrero en cada carga: es el principal costo y límite de escala (§11) | — |
+| 4 | ~~Caché de NDVI~~ **hecho**: Copernicus solo se consulta si la última lectura guardada tiene > 5 días; se guarda la serie completa | Era el principal costo y límite de escala (§11) | — |
 | 5 | Guardar recomendaciones emitidas y avisar "esto no coincidió" | Cierra el ciclo de aprendizaje y confianza | Migración (prioridad 2) |
 | 6 | Notificaciones push (mover mañana, déficit, lluvia que cambia el plan) | Es lo que hace volver a abrir la app | Web Push + backend programado |
 | 7 | Roles: dueño / encargado / asesor por campo | Un campo lo operan varias personas | Esquema + RLS |

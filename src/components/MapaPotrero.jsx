@@ -13,7 +13,12 @@ import {
 } from "react-leaflet";
 import { supabase } from "../supabaseClient";
 import { fetchPotreroNdvi, ndviTier } from "../ndviApi";
-import { persistirNdviSatelliteFireAndForget } from "../utils/ndviHistorialService";
+import {
+  persistirNdviSatelliteFireAndForget,
+  leerNdviRecientes,
+  entradaNdviDesdeHistorial,
+  persistirSerieNdviFireAndForget,
+} from "../utils/ndviHistorialService";
 import {
   ARGENTINA_CENTER,
   CLICK_DEBOUNCE_MS,
@@ -862,10 +867,21 @@ export default function MapaPotrero({ onLogout }) {
     let cancelled = false;
 
     const queue = async () => {
+      // Lo guardado en la base evita pedir a Copernicus lecturas que todavía no pueden ser más nuevas.
+      const guardado = await leerNdviRecientes(supabase, potreros.map((p) => p.id));
+      if (cancelled) return;
+      const desdeCache = {};
+      for (const p of potreros) {
+        if (ndviByIdRef.current[p.id]?.status === "ok") continue;
+        const e = entradaNdviDesdeHistorial(guardado[p.id]);
+        if (e) desdeCache[p.id] = { ...e, tier: ndviTier(e.meanNdvi) };
+      }
+      if (Object.keys(desdeCache).length) setNdviById((prev) => ({ ...prev, ...desdeCache }));
+
       for (const p of potreros) {
         if (cancelled) return;
         const cur = ndviByIdRef.current[p.id];
-        if (cur?.status === "ok") continue;
+        if (cur?.status === "ok" || desdeCache[p.id]) continue;
 
         setNdviById((prev) => {
           if (prev[p.id]?.status === "ok") return prev;
@@ -890,11 +906,12 @@ export default function MapaPotrero({ onLogout }) {
               history: Array.isArray(result.history) ? result.history : [],
             },
           }));
-          persistirNdviSatelliteFireAndForget(supabase, {
+          persistirSerieNdviFireAndForget(supabase, {
             potrero_id: p.id,
-            parcela_id: null,
-            meanNdvi: mean,
-            intervalTo: result.intervalTo ?? null,
+            puntos: [
+              ...(Array.isArray(result.history) ? result.history : []).map((h) => ({ fecha: h.date, valor: h.mean })),
+              ...(result.intervalTo ? [{ fecha: result.intervalTo, valor: mean }] : []),
+            ],
           });
         } else {
           if (result.detail) {
