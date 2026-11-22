@@ -32,6 +32,8 @@ import {
 } from "../utils/motorDescanso";
 import { calcularEstadoRodeo } from "../utils/motorRodeo";
 import { leerTodo } from "../utils/supabasePaginado";
+import { insertarOEncolar, pendientes as eventosPendientes, sincronizar } from "../utils/colaOffline";
+
 import { isKnownTipoPastoId } from "../utils/formatters";
 import { construirFilasEvento } from "../utils/eventos";
 import { useVisualViewportBottomInset } from "../hooks/useVisualViewportBottomInset";
@@ -44,6 +46,44 @@ import { construirPlanCampo, hoyIso } from "../motor/adaptador";
 import { estadoVisualPotrero } from "../motor/vistaPotrero";
 import PrimerCampoModal from "./PrimerCampoModal";
 import PotreroSheet from "./PotreroSheet";
+
+const CACHE_CAMPO_PREFIJO = "rotia_cache_campo_v1_";
+
+function aMedicion(m) {
+  return {
+    potrero_id: m.potrero_id,
+    fecha: m.fecha,
+    metodo: m.datos?.metodo ?? "visual",
+    kg_ms_ha: m.datos?.kgMsHa ?? null,
+    altura_cm: m.datos?.alturaCm ?? null,
+  };
+}
+
+/** Eventos de la cola offline que pertenecen a estos potreros y aún no llegaron al servidor. */
+function pendientesDe(ids, tipo, yaEnServidor) {
+  const set = new Set(ids);
+  const vistos = new Set((yaEnServidor ?? []).map((r) => r.datos?.clientId).filter(Boolean));
+  return eventosPendientes().filter(
+    (f) => f.tipo === tipo && set.has(f.potrero_id) && !vistos.has(f.datos?.clientId),
+  );
+}
+
+function guardarCacheCampo(campoId, snap) {
+  try {
+    localStorage.setItem(CACHE_CAMPO_PREFIJO + campoId, JSON.stringify({ ...snap, guardado: new Date().toISOString() }));
+  } catch {
+    /* sin espacio: la app sigue funcionando sin caché */
+  }
+}
+
+function leerCacheCampo(campoId) {
+  try {
+    const raw = localStorage.getItem(CACHE_CAMPO_PREFIJO + campoId);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 /*
   Supabase — esquema esperado por la app:
@@ -406,9 +446,11 @@ export default function MapaPotrero({ onLogout }) {
   const [parcelasByPotrero, setParcelasByPotrero] = useState({}); // { [potreroId]: parcela[] }
   const [ndviByParcela, setNdviByParcela] = useState({}); // { [parcelaId]: ndviEntry }
   const [selectedParcela, setSelectedParcela] = useState(null);
-  const [estadoRodeo, setEstadoRodeo] = useState({});
   const [movimientos, setMovimientos] = useState([]);
+  const estadoRodeo = useMemo(() => calcularEstadoRodeo(movimientos), [movimientos]);
   const [mediciones, setMediciones] = useState([]);
+  const [modoOffline, setModoOffline] = useState(null);
+  const [nPendientes, setNPendientes] = useState(() => eventosPendientes().length);
   const [showDashboardModal, setShowDashboardModal] = useState(false);
   const [climaMotor, setClimaMotor] = useState(null);
   const [listosBannerDismissed, setListosBannerDismissed] = useState(() => {
@@ -439,7 +481,8 @@ export default function MapaPotrero({ onLogout }) {
     let cancelled = false;
     (async () => {
       setLoadingCampos(true);
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
       if (!user) {
         if (!cancelled) {
           setLoadingCampos(false);
@@ -455,10 +498,20 @@ export default function MapaPotrero({ onLogout }) {
       setLoadingCampos(false);
       if (error) {
         console.error("Error cargando campos:", error);
-        setCampos([]);
+        try {
+          const cache = JSON.parse(localStorage.getItem("rotia_cache_campos_v1") ?? "null");
+          setCampos(Array.isArray(cache) ? cache : []);
+        } catch {
+          setCampos([]);
+        }
         return;
       }
       setCampos(data ?? []);
+      try {
+        localStorage.setItem("rotia_cache_campos_v1", JSON.stringify(data ?? []));
+      } catch {
+        /* sin espacio */
+      }
     })();
     return () => { cancelled = true; };
   }, []);
@@ -523,8 +576,9 @@ export default function MapaPotrero({ onLogout }) {
       setLoadingPotreros(true);
       setNdviById({});
 
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user || cancelled) {
+      // getSession es local: funciona sin señal (getUser consulta al servidor).
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user || cancelled) {
         if (!cancelled) setLoadingPotreros(false);
         return;
       }
@@ -539,15 +593,29 @@ export default function MapaPotrero({ onLogout }) {
 
       if (error || !potrerosData) {
         console.error("Error cargando potreros:", error);
-        setPotreros([]);
+        const cache = leerCacheCampo(selectedCampoId);
+        if (cache) {
+          const ids = cache.potreros.map((p) => p.id);
+          setPotreros(cache.potreros);
+          setMovimientos([...(cache.movimientos ?? []), ...pendientesDe(ids, "movimiento", cache.movimientos)]);
+          setMediciones([
+            ...(cache.mediciones ?? []),
+            ...pendientesDe(ids, "medicion", []).map(aMedicion),
+          ]);
+          setModoOffline(cache.guardado ?? true);
+        } else {
+          setPotreros([]);
+        }
         setLoadingPotreros(false);
         return;
       }
+      setModoOffline(null);
 
       const ids = potrerosData.map((p) => p.id);
-      setEstadoRodeo({});
       setMovimientos([]);
       setMediciones([]);
+      let movimientosCargados = [];
+      let medicionesCargadas = [];
       const lastEvento = {};
       const ultimoMovByPotrero = {};
       const ultimoLluviaByPotrero = {};
@@ -598,8 +666,8 @@ export default function MapaPotrero({ onLogout }) {
               direccion: dir === "entrada" || dir === "salida" ? dir : undefined,
             };
           }
-          setEstadoRodeo(calcularEstadoRodeo(movData));
-          setMovimientos(movData);
+          movimientosCargados = [...movData, ...pendientesDe(ids, "movimiento", movData)];
+          setMovimientos(movimientosCargados);
         }
 
         const { data: medData } = await leerTodo((desde, hasta) =>
@@ -613,15 +681,8 @@ export default function MapaPotrero({ onLogout }) {
             .range(desde, hasta),
         );
         if (!cancelled && medData) {
-          setMediciones(
-            medData.map((m) => ({
-              potrero_id: m.potrero_id,
-              fecha: m.fecha,
-              metodo: m.datos?.metodo ?? "visual",
-              kg_ms_ha: m.datos?.kgMsHa ?? null,
-              altura_cm: m.datos?.alturaCm ?? null,
-            })),
-          );
+          medicionesCargadas = [...medData, ...pendientesDe(ids, "medicion", medData)].map(aMedicion);
+          setMediciones(medicionesCargadas);
         }
 
         const cutoff30 = new Date();
@@ -662,8 +723,7 @@ export default function MapaPotrero({ onLogout }) {
 
       if (cancelled) return;
 
-      setPotreros(
-        potrerosData.map((p) => ({
+      const potrerosUi = potrerosData.map((p) => ({
           id: p.id,
           name: p.name,
           tipoPasto: p.tipo_pasto ?? null,
@@ -674,14 +734,38 @@ export default function MapaPotrero({ onLogout }) {
           ultimoLluvia: ultimoLluviaByPotrero[p.id] ?? null,
           lluviaMm30d: lluviaMm30dByPot[p.id] ?? 0,
           pastoreoCabezasUltima: pastoreoCabezasUltimaAntesDeSalida(movByPotrero[p.id]),
-        }))
-      );
+      }));
+      setPotreros(potrerosUi);
+      guardarCacheCampo(selectedCampoId, {
+        potreros: potrerosUi,
+        movimientos: movimientosCargados.filter((m) => m.id),
+        mediciones: medicionesCargadas,
+      });
       setLoadingPotreros(false);
     };
 
     load();
     return () => { cancelled = true; };
   }, [selectedCampoId, potrerosReloadTick]);
+
+  // ── Sincronización de la cola offline ─────────────────────────────────────
+  useEffect(() => {
+    let activo = true;
+    const run = async () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (eventosPendientes().length === 0) return;
+      const r = await sincronizar(supabase);
+      if (!activo) return;
+      setNPendientes(r.quedan);
+      if (r.enviados > 0) setPotrerosReloadTick((t) => t + 1);
+    };
+    run();
+    window.addEventListener("online", run);
+    return () => {
+      activo = false;
+      window.removeEventListener("online", run);
+    };
+  }, []);
 
   // ── Aguadas del campo ─────────────────────────────────────────────────────
   useEffect(() => {
@@ -970,7 +1054,8 @@ export default function MapaPotrero({ onLogout }) {
     if (!selectedCampoId || !ring || ring.length < 3 || name.length === 0) return;
 
     setSavingPotrero(true);
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
     const tipoDb = isKnownTipoPastoId(tipoPastoNuevo) ? tipoPastoNuevo : null;
     const { data, error } = await supabase
       .from("potreros")
@@ -1039,7 +1124,8 @@ export default function MapaPotrero({ onLogout }) {
     const potreroId = potreroIdArg ?? selectedPotrero?.id;
     if (!potreroId) return { ok: false, error: "Sin potrero" };
     setSavingEvento(true);
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
     const nombreDe = (id) => potreros.find((p) => p.id === id)?.name ?? null;
     const filas = construirFilasEvento({
       tipo,
@@ -1049,11 +1135,21 @@ export default function MapaPotrero({ onLogout }) {
       nombreOrigen: nombreDe(potreroId),
       nombreDestino: nombreDe(fields?.destino?.potreroId),
     });
-    const { error } = await supabase.from("eventos").insert(filas);
+    const r = await insertarOEncolar(supabase, filas);
     setSavingEvento(false);
-    if (error) {
-      console.error("Error guardando evento:", error);
-      return { ok: false, error: error.message ?? "No se pudo guardar" };
+    if (!r.ok) {
+      console.error("Error guardando evento:", r.error);
+      return { ok: false, error: r.error };
+    }
+    if (r.encolado) {
+      // Sin señal: se refleja ya en el plan y se envía al volver la conexión.
+      setNPendientes(eventosPendientes().length);
+      const movs = filas.filter((f) => f.tipo === "movimiento");
+      const meds = filas.filter((f) => f.tipo === "medicion").map(aMedicion);
+      if (movs.length) setMovimientos((prev) => [...prev, ...movs]);
+      if (meds.length) setMediciones((prev) => [...prev, ...meds]);
+      setShowEventForm(false);
+      return { ok: true, encolado: true };
     }
 
     if (selectedPotrero?.id === potreroId) {
@@ -1294,7 +1390,8 @@ export default function MapaPotrero({ onLogout }) {
 
   const handlePlaceAguada = useCallback(async (lat, lng) => {
     if (!selectedCampoId || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
     if (!user) return;
     const { data, error } = await supabase
       .from("aguadas")
@@ -1369,7 +1466,8 @@ export default function MapaPotrero({ onLogout }) {
 
   const handleCrearParcelas = useCallback(async (potreroId, ring, nParcelas, angleDeg = null) => {
     if (!selectedCampoId || !potreroId || nParcelas < PARCELAS_MIN || nParcelas > PARCELAS_MAX) return;
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
     if (!user) return;
 
     const { error: deleteError } = await supabase
@@ -1651,6 +1749,18 @@ export default function MapaPotrero({ onLogout }) {
           </>
         )}
       </header>
+
+      {(modoOffline || nPendientes > 0) && (
+        <div role="status" style={{
+          margin: "8px 12px 0", padding: "10px 12px", borderRadius: 12, fontSize: 14, fontWeight: 700,
+          background: "#eef5fc", border: "1px solid #bcd5ee", color: "#1f3f60", position: "relative", zIndex: 1100,
+        }}>
+          {modoOffline ? "Sin conexión: mostrando los últimos datos guardados en este teléfono. " : ""}
+          {nPendientes > 0
+            ? `${nPendientes} ${nPendientes === 1 ? "registro" : "registros"} sin enviar: se mandan solos cuando vuelva la señal.`
+            : ""}
+        </div>
+      )}
 
       {showListosBanner && (
         <div style={styles.listosBanner} role="status">

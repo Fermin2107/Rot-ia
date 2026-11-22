@@ -138,12 +138,18 @@ export default function CentroOperaciones({
     if (!onGuardarEvento) return;
     setGuardando(true);
     let error = null;
+    let encolado = false;
     for (const [tipo, fields, potreroId] of lista) {
       const r = await onGuardarEvento(tipo, fields, potreroId);
       if (!r?.ok) { error = r?.error ?? "No se pudo guardar"; break; }
+      if (r.encolado) encolado = true;
     }
     setGuardando(false);
-    setMensaje(error ? { tipo: "err", texto: error } : { tipo: "ok", texto: "Guardado. El plan se actualizó." });
+    setMensaje(
+      error
+        ? { tipo: "err", texto: error }
+        : { tipo: "ok", texto: encolado ? "Guardado en el teléfono (sin señal). Se envía solo cuando vuelva la conexión." : "Guardado. El plan se actualizó." },
+    );
     if (!error) { setPropuesta(null); setTexto(""); setMedicion(null); }
   }
 

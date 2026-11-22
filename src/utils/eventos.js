@@ -30,7 +30,7 @@ export function construirFilasEvento(p) {
         categoria: fields.categoria,
         parcela_id: fields.parcelaId ?? null,
         descripcion: `${linea} → ${p.nombreDestino ?? "otro lote"}`,
-        datos: { ...fields, ...comun, direccion: "salida" },
+        datos: { ...fields, ...comun, direccion: "salida", clientId: nuevoId() },
       },
       {
         ...base,
@@ -39,7 +39,7 @@ export function construirFilasEvento(p) {
         categoria: fields.categoria,
         parcela_id: null,
         descripcion: `${formatMovimientoHistorialLine("entrada", Number(fields.cantidad), fields.categoria)} ← ${p.nombreOrigen ?? "otro lote"}`,
-        datos: { ...comun, direccion: "entrada", origen: { tipo: "lote", potreroId: p.potreroId } },
+        datos: { ...comun, direccion: "entrada", origen: { tipo: "lote", potreroId: p.potreroId }, clientId: nuevoId() },
       },
     ];
   }
@@ -49,7 +49,7 @@ export function construirFilasEvento(p) {
       ...base,
       potrero_id: p.potreroId,
       tipo,
-      datos: fields,
+      datos: { ...fields, clientId: nuevoId() },
       descripcion: formatEvent(tipo, fields),
       parcela_id: tipo === "movimiento" && fields.parcelaId ? fields.parcelaId : null,
       categoria: tipo === "movimiento" && fields.categoria ? fields.categoria : null,
