@@ -28,8 +28,15 @@ estado del potrero, demanda NRC, planificador coordinado, escenarios, calibraci�
 - [ ] Evento "foto" guarda solo el nombre del archivo (requiere Supabase Storage: decisión de costo/infra)
 - [ ] Tablas principales fuera de migraciones (no se pudo leer el esquema: la anon key no permite introspección y no hay Docker para `db dump`)
 
-## Ciclo 3 — en curso
-1. Calibración visible: comparar mediciones vs predicción (sin usar esa medición), MAE/RMSE/sesgo, corrección automática solo si mejora en validación temporal.
-2. Offline: cola de eventos con id generado en el cliente (reintento idempotente), caché de datos del campo, PWA.
-3. Migraciones (solo archivos): parámetros por potrero/campo, historial de recomendaciones, calibraciones versionadas.
-4. Entregables en `docs/` (diagnóstico, arquitectura, roadmap, validación, costos).
+## Ciclo 3 — Calibración, offline y entregables ✅
+- Calibración visible en Hoy (mediciones vs predicción sin conocerlas; ajuste solo si valida).
+- Offline: `utils/colaOffline.js` (clientId + verificación), caché de campos/potreros, service worker, manifiesto.
+- Migración `20261122100000_motor_v2.sql` (solo archivo, NO aplicada).
+- Informe con los 12 entregables: `docs/informe-rotia.md`.
+- 71 tests en verde, build OK.
+
+## Pendiente / siguiente (ver docs/informe-rotia.md §4 y §12)
+1. Decisiones del dueño: desplegar edge function NDVI, aplicar migración v2 (y revisar CHECK de eventos.tipo).
+2. Caché de NDVI en servidor (costo/escala Copernicus).
+3. Historial de recomendaciones + aviso "no coincidió".
+4. Push, roles, exportes, fotos con Storage, partir MapaPotrero.jsx.

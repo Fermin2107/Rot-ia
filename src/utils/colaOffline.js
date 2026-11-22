@@ -54,6 +54,12 @@ export async function insertarOEncolar(supabase, filas) {
       encolar(filas);
       return { ok: true, encolado: true };
     }
+    if (error.code === "23514") {
+      return {
+        ok: false,
+        error: "La base de datos todavía no acepta este tipo de registro: falta aplicar la migración del motor v2 (ver docs/informe-rotia.md).",
+      };
+    }
     return { ok: false, error: error.message ?? "No se pudo guardar" };
   } catch (e) {
     if (esErrorDeRed(e)) {
