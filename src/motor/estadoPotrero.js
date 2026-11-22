@@ -111,9 +111,12 @@ export function estimarEstadoPotrero(p) {
   for (const m of ultimaObs.motivos ?? []) razones.push(`Ojo: ${m}.`);
   if (edad > 0) razones.push("Desde entonces se simuló crecimiento con clima real y el consumo registrado.");
 
-  let confianza = "alta";
-  if (cvFinal > 0.35 || edad > 30) confianza = "baja";
-  else if (cvFinal > 0.2 || edad > 12) confianza = "media";
+  // "alta" exige una medición a campo reciente: el satélite solo tiene un error
+  // típico de ~440 kg MS/ha (Azubuike 2025), no alcanza para un dato firme.
+  const medida = ultimaObs.fuente !== "satelite" && ultimaObs.fuente !== "visual";
+  let confianza = "baja";
+  if (medida && edad <= 7 && cvFinal <= 0.15) confianza = "alta";
+  else if (cvFinal <= 0.3 && edad <= 15) confianza = "media";
 
   return {
     kgMsHa: estado.x,

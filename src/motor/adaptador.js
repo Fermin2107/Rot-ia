@@ -12,6 +12,10 @@ import { estimarEstadoPotrero, disponibilidad, VENTANA_RECONSTRUCCION_DIAS } fro
 import { planConIncertidumbre, compararEscenarios, ESCENARIOS_ESTANDAR } from "./planificador";
 import { derivarRodeo, ocupacionDiaria } from "../utils/motorRodeo";
 import { leafletRingAreaHectares, ringCentroid } from "../utils/geo";
+import { sugerirNParcelasOptimo } from "../utils/motorParcelas";
+
+/** Por encima de ~3.000–3.200 kg MS/ha baja la calidad del pasto (Correa-Luna 2024 [V]). */
+export const BIOMASA_SOBREMADURA = 3000;
 
 const fmt = (n) => (n == null || !Number.isFinite(n) ? "—" : Math.round(n).toLocaleString("es-AR"));
 const fechaCorta = (iso) =>
@@ -135,13 +139,15 @@ function explicarLote(l, lotes, estados, plan, ksHoy) {
   const [dPes, dOpt] = l.diasHastaSalidaRango ?? [null, null];
   const H = plan.horizonteDias;
 
+  const sinDato = est.kgMsHa == null;
   let titulo;
-  if (dias == null) titulo = `Puede seguir más de ${H} días`;
+  if (sinDato) titulo = "Sin dato de pasto: medí antes de decidir";
+  else if (dias == null) titulo = `Puede seguir más de ${H} días`;
   else if (dias === 0) titulo = "Mover hoy";
   else titulo = `Salir en ~${dias} ${dias === 1 ? "día" : "días"} (${fechaCorta(mov.fecha)})`;
 
   let rango = null;
-  if (dias != null && dias > 0) {
+  if (!sinDato && dias != null && dias > 0) {
     const a = dPes ?? 0;
     const b = dOpt ?? `más de ${H}`;
     if (a !== dias || b !== dias) rango = `Entre ${a} y ${b} días según cómo venga el pasto.`;
@@ -178,9 +184,30 @@ function explicarLote(l, lotes, estados, plan, ksHoy) {
     };
   }
 
+  // Subcarga: el lote dura mucho más que la ocupación recomendada → franjas.
+  let consejo = null;
+  const ocup = est.recurso.ocupacionMaxDias;
+  if (!sinDato && (dias == null || dias > ocup * 3) && l.demandaKgMsDia > 0) {
+    const n = sugerirNParcelasOptimo({
+      areaHa: est.areaHa,
+      biomasaKgHa: est.kgMsHa,
+      demandaDiariaKgMs: l.demandaKgMsDia,
+      diasOcupacionObjetivo: ocup,
+      remanenteKgHa: est.recurso.remanenteKgHa,
+      eficiencia: EFICIENCIA_COSECHA.franja_diaria,
+    });
+    if (n != null && n >= 3) {
+      consejo = {
+        tipo: "parcelar",
+        texto: `Con esta carga el potrero sobra: los animales eligen y el pasto se pasa. Conviene dividirlo en ~${n} franjas de ~${(est.areaHa / n).toFixed(1)} ha y cambiar cada ${ocup} días.`,
+        nParcelas: n,
+      };
+    }
+  }
+
   const verificar = [];
   const verificarIds = [];
-  if (est.requiereVerificacion) { verificar.push(est.nombre); verificarIds.push(lote.potreroId); }
+  if (est.requiereVerificacion && !sinDato) { verificar.push(est.nombre); verificarIds.push(lote.potreroId); }
   if (destino?.requiereVerificacion) { verificar.push(destino.nombre); verificarIds.push(mov.hacia); }
 
   return {
@@ -192,6 +219,8 @@ function explicarLote(l, lotes, estados, plan, ksHoy) {
     desde: lote.desde,
     diasHastaSalida: dias,
     urgente: dias != null && dias <= 2,
+    sinDato,
+    consejo,
     titulo,
     rango,
     razones,
@@ -217,6 +246,16 @@ function generarAlertas({ plan, estados, rodeo, bh, pronostico, lotesVista, hoy 
   }
   const cob = plan?.cobertura?.filter((c) => c.kgMsHa != null) ?? [];
   if (cob.length > 0) {
+    const max = cob.reduce((m, c) => (c.kgMsHa > m.kgMsHa ? c : m), cob[0]);
+    if (max.kgMsHa > BIOMASA_SOBREMADURA) {
+      const sobra = Object.values(estados).filter((e) => e.kgMsHa != null && e.kgMsHa > BIOMASA_SOBREMADURA).map((e) => e.nombre);
+      a.push({
+        nivel: "atencion",
+        titulo: "Sobra pasto: se va a pasar",
+        detalle: `El promedio del campo llega a ~${fmt(max.kgMsHa)} kg MS/ha. Por encima de ~3.000 el pasto pierde calidad${sobra.length ? ` (ya pasan: ${sobra.slice(0, 4).join(", ")})` : ""}.`,
+        accion: "Cerrá potreros para reserva (rollo/silo), sumá hacienda o acortá la rotación en los más avanzados.",
+      });
+    }
     const min = cob.reduce((m, c) => (c.kgMsHa < m.kgMsHa ? c : m), cob[0]);
     if (min.kgMsHa < STOCK_PLATAFORMA_OBJETIVO.minKgHa) {
       const enDias = diasEntre(hoy, min.fecha);

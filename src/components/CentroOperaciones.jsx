@@ -303,8 +303,11 @@ export default function CentroOperaciones({
                   {l.confianza === "alta" ? "Dato firme" : l.confianza === "media" ? "Dato aproximado" : "Verificar"}
                 </span>
               </div>
-              <p style={{ ...s.accionGrande, color: l.urgente ? C.urgente : C.verde }}>{l.titulo}</p>
+              <p style={{ ...s.accionGrande, color: l.sinDato ? C.datos : l.urgente ? C.urgente : C.verde }}>{l.titulo}</p>
               {l.rango && <p style={s.rango}>{l.rango}</p>}
+              {l.consejo && (
+                <p style={{ ...s.prox, background: C.atencionFondo }}>💡 {l.consejo.texto}</p>
+              )}
               {l.proximo ? (
                 <p style={s.prox}>
                   → Próximo: {l.proximo.nombre}{l.proximo.forzado ? " (no está del todo listo)" : ""}
@@ -314,6 +317,11 @@ export default function CentroOperaciones({
                 <p style={s.prox}>No hay potrero libre con pasto para recibir este lote.</p>
               ) : null}
               <div style={s.fila}>
+                {l.sinDato && (
+                  <button type="button" style={s.btn} onClick={() => setMedicion({ potreroId: l.potreroId, metodo: "regla", valor: "" })}>
+                    📏 Medir pasto en {l.nombre}
+                  </button>
+                )}
                 {l.proximo && l.diasHastaSalida != null && l.diasHastaSalida <= 3 && (
                   <button type="button" style={s.btn} disabled={guardando} onClick={() => moverSegunPlan(l)}>
                     Ya los moví a {l.proximo.nombre}
@@ -373,7 +381,7 @@ export default function CentroOperaciones({
                           <td style={{ ...s.td, textAlign: "right" }}>
                             {e.kgMsHa != null ? (
                               <>
-                                <strong>{fmt(e.kgMsHa)}</strong> <span style={{ fontSize: 12, color: C.suave }}>kg MS/ha</span><br />
+                                <strong>{fmt(e.kgMsHa)}</strong><span style={{ fontSize: 12, color: C.suave }}> kg/ha</span><br />
                                 <span style={{ fontSize: 12, color: C.suave }}>{fmt(e.p10)}–{fmt(e.p90)}</span>
                               </>
                             ) : <span style={{ color: C.suave }}>sin dato</span>}
