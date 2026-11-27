@@ -38,7 +38,7 @@ export function estadoVisualPotrero({ estado, ocupado, ultimaSalida = null, hoy 
   if (diasParaListo === 0) {
     return {
       kind: "descanso", listo: true, tier: "listo", mapShort: "Listo", label: "Listo para entrar",
-      primaryLine: `Listo para entrar · ${pasto}`, diasParaListo: 0,
+      primaryLine: `Listo para entrar · ${pasto}`, diasParaListo: 0, diasTranscurridos: descanso,
     };
   }
   const casi = diasParaListo != null && diasParaListo <= 5;
@@ -57,5 +57,6 @@ export function estadoVisualPotrero({ estado, ocupado, ultimaSalida = null, hoy 
     primaryLine,
     hint: motivo,
     diasParaListo,
+    diasTranscurridos: descanso,
   };
 }

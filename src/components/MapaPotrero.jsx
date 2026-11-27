@@ -1825,7 +1825,7 @@ export default function MapaPotrero({ onLogout }) {
                 >
                   <span style={styles.listosChipName}>{p.name}</span>
                   <span style={styles.listosChipDays}>
-                    Listo · {motor.diasTranscurridos ?? 0} días
+                    Listo{motor.diasTranscurridos != null ? ` · ${motor.diasTranscurridos} días de descanso` : ""}
                   </span>
                 </button>
               ))}
