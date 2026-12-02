@@ -13,7 +13,12 @@ import {
 } from "react-leaflet";
 import { supabase } from "../supabaseClient";
 import { fetchPotreroNdvi, ndviTier } from "../ndviApi";
-import { persistirNdviSatelliteFireAndForget } from "../utils/ndviHistorialService";
+import {
+  persistirNdviSatelliteFireAndForget,
+  leerNdviRecientes,
+  entradaNdviDesdeHistorial,
+  persistirSerieNdviFireAndForget,
+} from "../utils/ndviHistorialService";
 import {
   ARGENTINA_CENTER,
   CLICK_DEBOUNCE_MS,
@@ -30,13 +35,60 @@ import {
   computeDescansoInteligente,
   pastoreoCabezasUltimaAntesDeSalida,
 } from "../utils/motorDescanso";
-import { formatEvent, isKnownTipoPastoId } from "../utils/formatters";
+import { calcularEstadoRodeo } from "../utils/motorRodeo";
+import { leerTodo } from "../utils/supabasePaginado";
+import { insertarOEncolar, pendientes as eventosPendientes, sincronizar } from "../utils/colaOffline";
+
+import { isKnownTipoPastoId } from "../utils/formatters";
+import { construirFilasEvento } from "../utils/eventos";
 import { useVisualViewportBottomInset } from "../hooks/useVisualViewportBottomInset";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import EventoForm from "./EventoForm";
-import PanelRecomendaciones from "./PanelRecomendaciones";
+import CentroOperaciones from "./CentroOperaciones";
+import { getClimaDiarioMotor } from "../utils/climaService";
+import { getCoordenadasCampo } from "../utils/motorPlanRotacion";
+import { construirPlanCampo, hoyIso } from "../motor/adaptador";
+import { estadoVisualPotrero } from "../motor/vistaPotrero";
 import PrimerCampoModal from "./PrimerCampoModal";
 import PotreroSheet from "./PotreroSheet";
+
+const CACHE_CAMPO_PREFIJO = "rotia_cache_campo_v1_";
+
+function aMedicion(m) {
+  return {
+    potrero_id: m.potrero_id,
+    fecha: m.fecha,
+    metodo: m.datos?.metodo ?? "visual",
+    kg_ms_ha: m.datos?.kgMsHa ?? null,
+    altura_cm: m.datos?.alturaCm ?? null,
+  };
+}
+
+/** Eventos de la cola offline que pertenecen a estos potreros y aún no llegaron al servidor. */
+function pendientesDe(ids, tipo, yaEnServidor) {
+  const set = new Set(ids);
+  const vistos = new Set((yaEnServidor ?? []).map((r) => r.datos?.clientId).filter(Boolean));
+  return eventosPendientes().filter(
+    (f) => f.tipo === tipo && set.has(f.potrero_id) && !vistos.has(f.datos?.clientId),
+  );
+}
+
+function guardarCacheCampo(campoId, snap) {
+  try {
+    localStorage.setItem(CACHE_CAMPO_PREFIJO + campoId, JSON.stringify({ ...snap, guardado: new Date().toISOString() }));
+  } catch {
+    /* sin espacio: la app sigue funcionando sin caché */
+  }
+}
+
+function leerCacheCampo(campoId) {
+  try {
+    const raw = localStorage.getItem(CACHE_CAMPO_PREFIJO + campoId);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 /*
   Supabase — esquema esperado por la app:
@@ -246,6 +298,9 @@ function MapResizeNotifier({ drawingMode, selectedPotrero, aguadaPlacementMode }
  * @returns {{ tier: "listo"|"casi"|"recup", label: string, mapShort: string, hint?: string }}
  */
 function recomendacionRotacion(ndviEntry, motor) {
+  if (motor?.tier) {
+    return { tier: motor.tier, label: motor.label, mapShort: motor.mapShort, hint: motor.hint ?? motor.primaryLine };
+  }
   const ndvi = ndviEntry?.status === "ok" ? ndviEntry.meanNdvi : null;
 
   if (!motor || motor.kind === "sin_datos") {
@@ -369,11 +424,11 @@ export default function MapaPotrero({ onLogout }) {
   const [selectedPotrero, setSelectedPotrero] = useState(null);
   const [sheetEntered, setSheetEntered] = useState(false);
   const [showEventForm, setShowEventForm] = useState(false);
+  const [eventoTipoInicial, setEventoTipoInicial] = useState(null);
   const [savingPotrero, setSavingPotrero] = useState(false);
   const [savingEvento, setSavingEvento] = useState(false);
   const [loadingPotreros, setLoadingPotreros] = useState(false);
   const [potrerosReloadTick, setPotrerosReloadTick] = useState(0);
-  const [showRotacionModal, setShowRotacionModal] = useState(false);
   const [showEditNombreDialog, setShowEditNombreDialog] = useState(false);
   const [editNombreSheet, setEditNombreSheet] = useState("");
   const [editTipoPastoSheet, setEditTipoPastoSheet] = useState("");
@@ -396,6 +451,13 @@ export default function MapaPotrero({ onLogout }) {
   const [parcelasByPotrero, setParcelasByPotrero] = useState({}); // { [potreroId]: parcela[] }
   const [ndviByParcela, setNdviByParcela] = useState({}); // { [parcelaId]: ndviEntry }
   const [selectedParcela, setSelectedParcela] = useState(null);
+  const [movimientos, setMovimientos] = useState([]);
+  const estadoRodeo = useMemo(() => calcularEstadoRodeo(movimientos), [movimientos]);
+  const [mediciones, setMediciones] = useState([]);
+  const [modoOffline, setModoOffline] = useState(null);
+  const [nPendientes, setNPendientes] = useState(() => eventosPendientes().length);
+  const [showDashboardModal, setShowDashboardModal] = useState(false);
+  const [climaMotor, setClimaMotor] = useState(null);
   const [listosBannerDismissed, setListosBannerDismissed] = useState(() => {
     try {
       return sessionStorage.getItem(LISTOS_BANNER_SESSION_KEY) === "1";
@@ -424,7 +486,8 @@ export default function MapaPotrero({ onLogout }) {
     let cancelled = false;
     (async () => {
       setLoadingCampos(true);
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
       if (!user) {
         if (!cancelled) {
           setLoadingCampos(false);
@@ -440,10 +503,20 @@ export default function MapaPotrero({ onLogout }) {
       setLoadingCampos(false);
       if (error) {
         console.error("Error cargando campos:", error);
-        setCampos([]);
+        try {
+          const cache = JSON.parse(localStorage.getItem("rotia_cache_campos_v1") ?? "null");
+          setCampos(Array.isArray(cache) ? cache : []);
+        } catch {
+          setCampos([]);
+        }
         return;
       }
       setCampos(data ?? []);
+      try {
+        localStorage.setItem("rotia_cache_campos_v1", JSON.stringify(data ?? []));
+      } catch {
+        /* sin espacio */
+      }
     })();
     return () => { cancelled = true; };
   }, []);
@@ -508,8 +581,9 @@ export default function MapaPotrero({ onLogout }) {
       setLoadingPotreros(true);
       setNdviById({});
 
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user || cancelled) {
+      // getSession es local: funciona sin señal (getUser consulta al servidor).
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user || cancelled) {
         if (!cancelled) setLoadingPotreros(false);
         return;
       }
@@ -524,12 +598,29 @@ export default function MapaPotrero({ onLogout }) {
 
       if (error || !potrerosData) {
         console.error("Error cargando potreros:", error);
-        setPotreros([]);
+        const cache = leerCacheCampo(selectedCampoId);
+        if (cache) {
+          const ids = cache.potreros.map((p) => p.id);
+          setPotreros(cache.potreros);
+          setMovimientos([...(cache.movimientos ?? []), ...pendientesDe(ids, "movimiento", cache.movimientos)]);
+          setMediciones([
+            ...(cache.mediciones ?? []),
+            ...pendientesDe(ids, "medicion", []).map(aMedicion),
+          ]);
+          setModoOffline(cache.guardado ?? true);
+        } else {
+          setPotreros([]);
+        }
         setLoadingPotreros(false);
         return;
       }
+      setModoOffline(null);
 
       const ids = potrerosData.map((p) => p.id);
+      setMovimientos([]);
+      setMediciones([]);
+      let movimientosCargados = [];
+      let medicionesCargadas = [];
       const lastEvento = {};
       const ultimoMovByPotrero = {};
       const ultimoLluviaByPotrero = {};
@@ -551,12 +642,16 @@ export default function MapaPotrero({ onLogout }) {
           }
         }
 
-        const { data: movData } = await supabase
-          .from("eventos")
-          .select("potrero_id, datos, fecha")
-          .eq("tipo", "movimiento")
-          .in("potrero_id", ids)
-          .order("fecha", { ascending: false });
+        const { data: movData } = await leerTodo((desde, hasta) =>
+          supabase
+            .from("eventos")
+            .select("id, potrero_id, datos, fecha")
+            .eq("tipo", "movimiento")
+            .in("potrero_id", ids)
+            .order("fecha", { ascending: false })
+            .order("id", { ascending: true })
+            .range(desde, hasta),
+        );
 
         if (movData) {
           for (const row of movData) {
@@ -576,6 +671,23 @@ export default function MapaPotrero({ onLogout }) {
               direccion: dir === "entrada" || dir === "salida" ? dir : undefined,
             };
           }
+          movimientosCargados = [...movData, ...pendientesDe(ids, "movimiento", movData)];
+          setMovimientos(movimientosCargados);
+        }
+
+        const { data: medData } = await leerTodo((desde, hasta) =>
+          supabase
+            .from("eventos")
+            .select("id, potrero_id, datos, fecha")
+            .eq("tipo", "medicion")
+            .in("potrero_id", ids)
+            .order("fecha", { ascending: true })
+            .order("id", { ascending: true })
+            .range(desde, hasta),
+        );
+        if (!cancelled && medData) {
+          medicionesCargadas = [...medData, ...pendientesDe(ids, "medicion", medData)].map(aMedicion);
+          setMediciones(medicionesCargadas);
         }
 
         const cutoff30 = new Date();
@@ -616,8 +728,7 @@ export default function MapaPotrero({ onLogout }) {
 
       if (cancelled) return;
 
-      setPotreros(
-        potrerosData.map((p) => ({
+      const potrerosUi = potrerosData.map((p) => ({
           id: p.id,
           name: p.name,
           tipoPasto: p.tipo_pasto ?? null,
@@ -628,14 +739,38 @@ export default function MapaPotrero({ onLogout }) {
           ultimoLluvia: ultimoLluviaByPotrero[p.id] ?? null,
           lluviaMm30d: lluviaMm30dByPot[p.id] ?? 0,
           pastoreoCabezasUltima: pastoreoCabezasUltimaAntesDeSalida(movByPotrero[p.id]),
-        }))
-      );
+      }));
+      setPotreros(potrerosUi);
+      guardarCacheCampo(selectedCampoId, {
+        potreros: potrerosUi,
+        movimientos: movimientosCargados.filter((m) => m.id),
+        mediciones: medicionesCargadas,
+      });
       setLoadingPotreros(false);
     };
 
     load();
     return () => { cancelled = true; };
   }, [selectedCampoId, potrerosReloadTick]);
+
+  // ── Sincronización de la cola offline ─────────────────────────────────────
+  useEffect(() => {
+    let activo = true;
+    const run = async () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (eventosPendientes().length === 0) return;
+      const r = await sincronizar(supabase);
+      if (!activo) return;
+      setNPendientes(r.quedan);
+      if (r.enviados > 0) setPotrerosReloadTick((t) => t + 1);
+    };
+    run();
+    window.addEventListener("online", run);
+    return () => {
+      activo = false;
+      window.removeEventListener("online", run);
+    };
+  }, []);
 
   // ── Aguadas del campo ─────────────────────────────────────────────────────
   useEffect(() => {
@@ -732,10 +867,21 @@ export default function MapaPotrero({ onLogout }) {
     let cancelled = false;
 
     const queue = async () => {
+      // Lo guardado en la base evita pedir a Copernicus lecturas que todavía no pueden ser más nuevas.
+      const guardado = await leerNdviRecientes(supabase, potreros.map((p) => p.id));
+      if (cancelled) return;
+      const desdeCache = {};
+      for (const p of potreros) {
+        if (ndviByIdRef.current[p.id]?.status === "ok") continue;
+        const e = entradaNdviDesdeHistorial(guardado[p.id]);
+        if (e) desdeCache[p.id] = { ...e, tier: ndviTier(e.meanNdvi) };
+      }
+      if (Object.keys(desdeCache).length) setNdviById((prev) => ({ ...prev, ...desdeCache }));
+
       for (const p of potreros) {
         if (cancelled) return;
         const cur = ndviByIdRef.current[p.id];
-        if (cur?.status === "ok") continue;
+        if (cur?.status === "ok" || desdeCache[p.id]) continue;
 
         setNdviById((prev) => {
           if (prev[p.id]?.status === "ok") return prev;
@@ -754,15 +900,18 @@ export default function MapaPotrero({ onLogout }) {
               status: "ok",
               meanNdvi: mean,
               intervalTo: result.intervalTo ?? null,
+              nPixeles: result.nPixeles ?? null,
+              fraccionValida: result.fraccionValida ?? null,
               tier: ndviTier(mean),
               history: Array.isArray(result.history) ? result.history : [],
             },
           }));
-          persistirNdviSatelliteFireAndForget(supabase, {
+          persistirSerieNdviFireAndForget(supabase, {
             potrero_id: p.id,
-            parcela_id: null,
-            meanNdvi: mean,
-            intervalTo: result.intervalTo ?? null,
+            puntos: [
+              ...(Array.isArray(result.history) ? result.history : []).map((h) => ({ fecha: h.date, valor: h.mean })),
+              ...(result.intervalTo ? [{ fecha: result.intervalTo, valor: mean }] : []),
+            ],
           });
         } else {
           if (result.detail) {
@@ -922,7 +1071,8 @@ export default function MapaPotrero({ onLogout }) {
     if (!selectedCampoId || !ring || ring.length < 3 || name.length === 0) return;
 
     setSavingPotrero(true);
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
     const tipoDb = isKnownTipoPastoId(tipoPastoNuevo) ? tipoPastoNuevo : null;
     const { data, error } = await supabase
       .from("potreros")
@@ -987,67 +1137,58 @@ export default function MapaPotrero({ onLogout }) {
   }, []);
 
   // ── Guardar evento en Supabase ────────────────────────────────────────────
-  const handleSaveEvento = useCallback(async (tipo, fields) => {
-    const desc = formatEvent(tipo, fields);
+  const handleSaveEvento = useCallback(async (tipo, fields, potreroIdArg = null) => {
+    const potreroId = potreroIdArg ?? selectedPotrero?.id;
+    if (!potreroId) return { ok: false, error: "Sin potrero" };
     setSavingEvento(true);
-
-    const { data: { user } } = await supabase.auth.getUser();
-    const { error } = await supabase.from("eventos").insert({
-      potrero_id: selectedPotrero.id,
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
+    const nombreDe = (id) => potreros.find((p) => p.id === id)?.name ?? null;
+    const filas = construirFilasEvento({
       tipo,
-      datos: fields,
-      descripcion: desc,
-      fecha: new Date().toISOString(),
-      user_id: user?.id,
-      parcela_id: tipo === "movimiento" && fields.parcelaId ? fields.parcelaId : null,
-      categoria:
-        tipo === "movimiento" && fields.categoria ? fields.categoria : null,
+      fields,
+      potreroId,
+      userId: user?.id ?? null,
+      nombreOrigen: nombreDe(potreroId),
+      nombreDestino: nombreDe(fields?.destino?.potreroId),
     });
-
+    const r = await insertarOEncolar(supabase, filas);
     setSavingEvento(false);
-    if (error) {
-      console.error("Error guardando evento:", error);
-      return;
+    if (!r.ok) {
+      console.error("Error guardando evento:", r.error);
+      return { ok: false, error: r.error };
+    }
+    if (r.encolado) {
+      // Sin señal: se refleja ya en el plan y se envía al volver la conexión.
+      setNPendientes(eventosPendientes().length);
+      const movs = filas.filter((f) => f.tipo === "movimiento");
+      const meds = filas.filter((f) => f.tipo === "medicion").map(aMedicion);
+      if (movs.length) setMovimientos((prev) => [...prev, ...movs]);
+      if (meds.length) setMediciones((prev) => [...prev, ...meds]);
+      setShowEventForm(false);
+      return { ok: true, encolado: true };
     }
 
-    const fechaIso = new Date().toISOString();
-    setPotreros((prev) =>
-      prev.map((p) => {
-        if (p.id !== selectedPotrero.id) return p;
-        const next = { ...p, ultimoEvento: desc };
+    if (selectedPotrero?.id === potreroId) {
+      const fechaIso = filas[0].fecha;
+      setSelectedPotrero((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, ultimoEvento: filas[0].descripcion };
         if (tipo === "movimiento") {
-          const dir = fields.direccion === "entrada" ? "entrada" : "salida";
-          next.ultimoMovimiento = { fecha: fechaIso, direccion: dir };
+          next.ultimoMovimiento = { fecha: fechaIso, direccion: fields.direccion === "entrada" ? "entrada" : "salida" };
         }
         if (tipo === "lluvia") {
           const mmNum = Number(fields.mm);
-          next.ultimoLluvia = {
-            fecha: fechaIso,
-            mm: Number.isFinite(mmNum) ? mmNum : null,
-          };
+          next.ultimoLluvia = { fecha: fechaIso, mm: Number.isFinite(mmNum) ? mmNum : null };
         }
         return next;
-      })
-    );
-    setSelectedPotrero((prev) => {
-      const next = { ...prev, ultimoEvento: desc };
-      if (tipo === "movimiento") {
-        const dir = fields.direccion === "entrada" ? "entrada" : "salida";
-        next.ultimoMovimiento = { fecha: fechaIso, direccion: dir };
-      }
-      if (tipo === "lluvia") {
-        const mmNum = Number(fields.mm);
-        next.ultimoLluvia = {
-          fecha: fechaIso,
-          mm: Number.isFinite(mmNum) ? mmNum : null,
-        };
-      }
-      return next;
-    });
+      });
+    }
     setShowEventForm(false);
     setHistorialRefresh((x) => x + 1);
     setPotrerosReloadTick((t) => t + 1);
-  }, [selectedPotrero]);
+    return { ok: true };
+  }, [selectedPotrero, potreros]);
 
   // ── Bottom sheet ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -1164,19 +1305,70 @@ export default function MapaPotrero({ onLogout }) {
     [campos, selectedCampoId],
   );
 
+  const campoActual = useMemo(
+    () => campos.find((c) => c.id === selectedCampoId) ?? null,
+    [campos, selectedCampoId],
+  );
+
+  useEffect(() => {
+    setClimaMotor(null);
+    const coords = getCoordenadasCampo(campoActual);
+    if (!coords) return undefined;
+    let cancelled = false;
+    getClimaDiarioMotor(coords.lat, coords.lng).then((c) => {
+      if (!cancelled) setClimaMotor(c);
+    });
+    return () => { cancelled = true; };
+  }, [campoActual]);
+
+  const resultadoMotor = useMemo(() => {
+    if (!selectedCampoId || potreros.length === 0) return null;
+    try {
+      return construirPlanCampo({
+        hoy: hoyIso(),
+        campo: campoActual,
+        potreros,
+        ndviById,
+        movimientos,
+        mediciones,
+        clima: climaMotor,
+      });
+    } catch (e) {
+      console.error("construirPlanCampo", e);
+      return null;
+    }
+  }, [selectedCampoId, campoActual, potreros, ndviById, movimientos, mediciones, climaMotor]);
+
   const motorByPotreroId = useMemo(() => {
     const m = {};
+    const hoy = hoyIso();
     for (const p of potreros) {
-      m[p.id] = computeDescansoInteligente({
+      const ocupado = Object.values(estadoRodeo[p.id] ?? {}).some((n) => n > 0);
+      const um = p.ultimoMovimiento;
+      const v = estadoVisualPotrero({
+        estado: resultadoMotor?.estados?.[p.id] ?? null,
+        ocupado,
+        ultimaSalida: um?.direccion === "salida" ? um.fecha : null,
+        hoy,
+      });
+      if (v.kind !== "sin_datos") {
+        m[p.id] = v;
+        continue;
+      }
+      // Sin dato de pasto: se usa el criterio por días de descanso configurado en el campo.
+      const porDias = computeDescansoInteligente({
         tipoPasto: p.tipoPasto,
         ultimoMovimiento: p.ultimoMovimiento,
         lluviaMm30d: p.lluviaMm30d ?? 0,
         pastoreoCabezasUltima: p.pastoreoCabezasUltima,
         basesDias: descansoBasesCampo,
       });
+      m[p.id] = porDias.kind === "descanso"
+        ? { ...porDias, primaryLine: `${porDias.primaryLine} (solo por días de descanso)` }
+        : porDias;
     }
     return m;
-  }, [potreros, descansoBasesCampo]);
+  }, [potreros, estadoRodeo, resultadoMotor, descansoBasesCampo]);
 
   const motorSheet = selectedPotrero
     ? motorByPotreroId[selectedPotrero.id]
@@ -1215,7 +1407,8 @@ export default function MapaPotrero({ onLogout }) {
 
   const handlePlaceAguada = useCallback(async (lat, lng) => {
     if (!selectedCampoId || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
     if (!user) return;
     const { data, error } = await supabase
       .from("aguadas")
@@ -1290,7 +1483,8 @@ export default function MapaPotrero({ onLogout }) {
 
   const handleCrearParcelas = useCallback(async (potreroId, ring, nParcelas, angleDeg = null) => {
     if (!selectedCampoId || !potreroId || nParcelas < PARCELAS_MIN || nParcelas > PARCELAS_MAX) return;
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { session: sesion } } = await supabase.auth.getSession();
+      const user = sesion?.user ?? null;
     if (!user) return;
 
     const { error: deleteError } = await supabase
@@ -1466,8 +1660,8 @@ export default function MapaPotrero({ onLogout }) {
                 )}
                 <button
                   type="button"
-                  aria-label="Rotación de potreros"
-                  title="Rotación"
+                  aria-label="Hoy: plan del día"
+                  title="Hoy"
                   style={{
                     ...styles.headerIconBtn,
                     opacity: selectedCampoId ? 1 : 0.45,
@@ -1477,10 +1671,10 @@ export default function MapaPotrero({ onLogout }) {
                   onClick={() => {
                     setMenuOpen(false);
                     if (!selectedCampoId) return;
-                    setShowRotacionModal(true);
+                    setShowDashboardModal(true);
                   }}
                 >
-                  🔄
+                  📋
                 </button>
                 {mapHeaderMenu}
               </div>
@@ -1562,16 +1756,28 @@ export default function MapaPotrero({ onLogout }) {
                 onClick={() => {
                   setMenuOpen(false);
                   if (!selectedCampoId) return;
-                  setShowRotacionModal(true);
+                  setShowDashboardModal(true);
                 }}
               >
-                Rotación
+                Hoy
               </button>
               {mapHeaderMenu}
             </div>
           </>
         )}
       </header>
+
+      {(modoOffline || nPendientes > 0) && (
+        <div role="status" style={{
+          margin: "8px 12px 0", padding: "10px 12px", borderRadius: 12, fontSize: 14, fontWeight: 700,
+          background: "#eef5fc", border: "1px solid #bcd5ee", color: "#1f3f60", position: "relative", zIndex: 1100,
+        }}>
+          {modoOffline ? "Sin conexión: mostrando los últimos datos guardados en este teléfono. " : ""}
+          {nPendientes > 0
+            ? `${nPendientes} ${nPendientes === 1 ? "registro" : "registros"} sin enviar: se mandan solos cuando vuelva la señal.`
+            : ""}
+        </div>
+      )}
 
       {showListosBanner && (
         <div style={styles.listosBanner} role="status">
@@ -1619,7 +1825,7 @@ export default function MapaPotrero({ onLogout }) {
                 >
                   <span style={styles.listosChipName}>{p.name}</span>
                   <span style={styles.listosChipDays}>
-                    Listo · {motor.diasTranscurridos ?? 0} días
+                    Listo{motor.diasTranscurridos != null ? ` · ${motor.diasTranscurridos} días de descanso` : ""}
                   </span>
                 </button>
               ))}
@@ -1946,7 +2152,7 @@ export default function MapaPotrero({ onLogout }) {
           onSaveEdit={handleConfirmEditNombrePotrero}
           onConfirmDelete={handleConfirmDeletePotrero}
           onAguadaChange={handleAguadaAsignadaChange}
-          onRegistrarEvento={() => setShowEventForm(true)}
+          onRegistrarEvento={() => { setEventoTipoInicial(null); setShowEventForm(true); }}
           setPotreroSheetError={setPotreroSheetError}
           parcelas={parcelasByPotrero[selectedPotrero?.id] ?? []}
           ndviByParcela={ndviByParcela}
@@ -1954,25 +2160,42 @@ export default function MapaPotrero({ onLogout }) {
           onEliminarParcelas={handleEliminarParcelas}
           selectedParcela={selectedParcela}
           onSelectParcela={setSelectedParcela}
+          onMedirPasto={() => { setEventoTipoInicial("medicion"); setShowEventForm(true); }}
+          rodeoActualPorCategoria={estadoRodeo[selectedPotrero?.id] ?? {}}
+          estadoPasto={resultadoMotor?.estados?.[selectedPotrero?.id] ?? null}
         />
       )}
 
       {showEventForm && (
         <EventoForm
+          tipoInicial={eventoTipoInicial}
           onSave={handleSaveEvento}
           onClose={() => setShowEventForm(false)}
           saving={savingEvento}
           parcelas={parcelasByPotrero[selectedPotrero?.id] ?? []}
           parcelaIdInicial={selectedParcela?.id ?? null}
+          potreros={potreros.filter((p) => p.id !== selectedPotrero?.id)}
+          rodeoActualPorCategoria={estadoRodeo[selectedPotrero?.id] ?? {}}
         />
       )}
 
-      <PanelRecomendaciones
-        open={showRotacionModal}
-        onClose={() => setShowRotacionModal(false)}
-        campo={campos.find((c) => c.id === selectedCampoId) ?? null}
+      <CentroOperaciones
+        open={showDashboardModal}
+        onClose={() => setShowDashboardModal(false)}
+        campo={campoActual}
         potreros={potreros}
         ndviById={ndviById}
+        movimientos={movimientos}
+        mediciones={mediciones}
+        resultado={resultadoMotor}
+        clima={climaMotor}
+        onGuardarEvento={handleSaveEvento}
+        onAbrirPotrero={(id) => {
+          const p = potreros.find((x) => x.id === id);
+          if (!p) return;
+          setShowDashboardModal(false);
+          setSelectedPotrero(p);
+        }}
       />
 
       <PrimerCampoModal

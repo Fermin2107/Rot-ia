@@ -1,4 +1,4 @@
-import { EVENTO_TIPOS, TIPOS_PASTO_OPTIONS } from "../constants";
+import { EVENTO_TIPOS, EVENTO_TIPOS_EXTRA, TIPOS_PASTO_OPTIONS } from "../constants";
 
 export function formatNdviWindowDate(iso) {
   if (!iso) return null;
@@ -39,7 +39,7 @@ export function formatEventoHistorialFecha(iso) {
 }
 
 export function eventoTipoHistorialIcon(tipo) {
-  return EVENTO_TIPOS.find((t) => t.id === tipo)?.icon ?? "📌";
+  return [...EVENTO_TIPOS, ...EVENTO_TIPOS_EXTRA].find((t) => t.id === tipo)?.icon ?? "📌";
 }
 
 export function labelTipoPasto(tipoPasto) {
@@ -102,6 +102,13 @@ export function formatMovimientoHistorialLine(direccion, cantidad, categoria) {
   return `${dir} ${n} cab.`;
 }
 
+export const METODO_MEDICION_LABEL = {
+  regla: "regla / altura",
+  plato: "plato medidor",
+  corte: "corte y pesada",
+  visual: "estimación visual",
+};
+
 export function formatEvent(tipo, fields) {
   const hoy = new Date().toLocaleDateString("es-AR", { day: "numeric", month: "short" });
   if (tipo === "lluvia") return `Lluvia ${fields.mm} mm · ${hoy}`;
@@ -115,5 +122,12 @@ export function formatEvent(tipo, fields) {
     return line ? `${line} · ${hoy}` : `Movimiento · ${hoy}`;
   }
   if (tipo === "foto") return fields.nota ? `Foto: ${fields.nota} · ${hoy}` : `Foto registrada · ${hoy}`;
+  if (tipo === "medicion") {
+    const kg = fields.kgMsHa != null ? `${Math.round(fields.kgMsHa)} kg MS/ha` : null;
+    const cm = fields.alturaCm != null ? `${fields.alturaCm} cm` : null;
+    const metodo = METODO_MEDICION_LABEL[fields.metodo] ?? fields.metodo ?? "";
+    return `Pasto medido: ${[kg, cm].filter(Boolean).join(" · ")} (${metodo}) · ${hoy}`;
+  }
+  if (tipo === "observacion") return `Nota: ${fields.nota ?? ""} · ${hoy}`;
   return "";
 }

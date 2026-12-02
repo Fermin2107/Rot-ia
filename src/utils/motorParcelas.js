@@ -1,6 +1,47 @@
 import { leafletRingAreaHectares } from "./geo";
+import {
+  BIOMASA_REMANENTE_OBJETIVO_KG_MS_HA,
+  COEFICIENTE_UTILIZACION,
+  PARCELAS_MIN,
+  PARCELAS_MAX,
+} from "../constants";
 
 export { leafletRingAreaHectares };
+
+/**
+ * Sugiere cuántas parcelas dividir un potrero para que cada una dure
+ * aproximadamente `diasOcupacionObjetivo` días con la hacienda y biomasa dadas.
+ *
+ * Fórmula: superficie_parcela = (demanda_diaria * dias) / (biomasa_disponible * coef)
+ *          n_parcelas = round(area_total / superficie_parcela)
+ *
+ * @param {{
+ *   areaHa: number | null,
+ *   biomasaKgHa: number | null,
+ *   demandaDiariaKgMs: number,
+ *   diasOcupacionObjetivo?: number,
+ * }} params
+ * @returns {number | null} número sugerido de parcelas, o null si faltan datos
+ */
+export function sugerirNParcelasOptimo({
+  areaHa,
+  biomasaKgHa,
+  demandaDiariaKgMs: demanda,
+  diasOcupacionObjetivo = 2,
+  remanenteKgHa = BIOMASA_REMANENTE_OBJETIVO_KG_MS_HA,
+  eficiencia = COEFICIENTE_UTILIZACION,
+}) {
+  if (!areaHa || !(areaHa > 0)) return null;
+  if (!(demanda > 0)) return null;
+  const biomasaDisp = Math.max(0, (biomasaKgHa ?? 0) - remanenteKgHa);
+  if (biomasaDisp <= 0) return null;
+
+  const supParcela = (demanda * diasOcupacionObjetivo) / (biomasaDisp * eficiencia);
+  if (!Number.isFinite(supParcela) || supParcela <= 0) return null;
+
+  const n = Math.round(areaHa / supParcela);
+  return Math.max(PARCELAS_MIN, Math.min(PARCELAS_MAX, n));
+}
 
 /**
  * Devuelve true si el polígono es suficientemente grande para
@@ -8,7 +49,7 @@ export { leafletRingAreaHectares };
  */
 export function parcelaEsGrandeParagNDVI(positions) {
   const ha = leafletRingAreaHectares(positions);
-  return ha != null && ha >= 5;
+  return ha != null && ha >= 1;
 }
 
 // ─── Álgebra 2D en coordenadas planas ────────────────────────────────────────

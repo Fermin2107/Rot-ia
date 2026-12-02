@@ -32,17 +32,24 @@ function setup() {
     ]
   };
 }
+// SCL excluidas: 0 sin dato, 1 saturado/defectuoso, 2 sombra topográfica,
+// 3 sombra de nube, 6 agua, 7 sin clasificar, 8-9 nube, 10 cirro, 11 nieve.
+const EXCLUIR = [0, 1, 2, 3, 6, 7, 8, 9, 10, 11];
 function evaluatePixel(samples) {
   let ndvi = (samples.B08 - samples.B04) / (samples.B08 + samples.B04);
   let validNDVIMask = 1;
   if (samples.B08 + samples.B04 == 0) validNDVIMask = 0;
-  let noWaterMask = 1;
-  if (samples.SCL == 6) noWaterMask = 0;
+  let sceneMask = EXCLUIR.indexOf(samples.SCL) >= 0 ? 0 : 1;
   return {
     data: [ndvi],
-    dataMask: [samples.dataMask * validNDVIMask * noWaterMask]
+    dataMask: [samples.dataMask * validNDVIMask * sceneMask]
   };
 }`;
+
+/** Fracción mínima del potrero sin nubes para aceptar una fecha (heurística de diseño). */
+const FRACCION_VALIDA_MIN = 0.6;
+/** Mínimo absoluto de píxeles de 10 m válidos. */
+const PIXELES_VALIDOS_MIN = 8;
 
 type Ring = [number, number][];
 
@@ -115,6 +122,8 @@ type StatsInterval = {
           stats?: {
             mean?: number;
             sampleCount?: number;
+            noDataCount?: number;
+            percentiles?: Record<string, number>;
           };
         };
       };
@@ -122,27 +131,33 @@ type StatsInterval = {
   };
 };
 
-function pickLatestNdviInterval(
-  data: StatsInterval[],
-  minSamples: number,
-): {
-  mean: number;
-  intervalFrom: string;
-  intervalTo: string;
-} | null {
+type Lectura = { mean: number; n: number; fraccionValida: number; from: string; to: string };
+
+/** sampleCount incluye los píxeles enmascarados: los válidos son sampleCount − noDataCount. */
+function lecturaDe(row: StatsInterval, minValidos: number): Lectura | null {
+  const st = row.outputs?.data?.bands?.B0?.stats;
+  if (!st) return null;
+  const total = st.sampleCount ?? 0;
+  const validos = total - (st.noDataCount ?? 0);
+  if (total <= 0 || validos < minValidos) return null;
+  const fraccionValida = validos / total;
+  if (fraccionValida < FRACCION_VALIDA_MIN) return null;
+  const mediana = st.percentiles?.["50.0"] ?? st.percentiles?.["50"];
+  const valor = typeof mediana === "number" && Number.isFinite(mediana) ? mediana : st.mean;
+  if (typeof valor !== "number" || !Number.isFinite(valor)) return null;
+  return {
+    mean: Math.min(1, Math.max(0, valor)),
+    n: validos,
+    fraccionValida,
+    from: row.interval?.from ?? "",
+    to: row.interval?.to ?? "",
+  };
+}
+
+function pickLatestNdviInterval(data: StatsInterval[], minValidos: number): Lectura | null {
   for (let i = data.length - 1; i >= 0; i--) {
-    const row = data[i];
-    const mean = row.outputs?.data?.bands?.B0?.stats?.mean;
-    const n = row.outputs?.data?.bands?.B0?.stats?.sampleCount ?? 0;
-    if (
-      typeof mean === "number" &&
-      Number.isFinite(mean) &&
-      n >= minSamples
-    ) {
-      const from = row.interval?.from ?? "";
-      const to = row.interval?.to ?? "";
-      return { mean, intervalFrom: from, intervalTo: to };
-    }
+    const l = lecturaDe(data[i], minValidos);
+    if (l) return l;
   }
   return null;
 }
@@ -150,19 +165,15 @@ function pickLatestNdviInterval(
 function buildNdviHistory(
   data: StatsInterval[],
   maxDays: number,
-  minSamples: number,
-): Array<{ date: string; mean: number }> {
+  minValidos: number,
+): Array<{ date: string; mean: number; n: number; fraccionValida: number }> {
   const cutoff = new Date();
   cutoff.setUTCDate(cutoff.getUTCDate() - maxDays);
-  const points: Array<{ date: string; mean: number }> = [];
+  const points: Array<{ date: string; mean: number; n: number; fraccionValida: number }> = [];
   for (const row of data) {
-    const to = row.interval?.to;
-    if (!to) continue;
-    if (new Date(to) < cutoff) continue;
-    const mean = row.outputs?.data?.bands?.B0?.stats?.mean;
-    const n = row.outputs?.data?.bands?.B0?.stats?.sampleCount ?? 0;
-    if (typeof mean !== "number" || !Number.isFinite(mean) || n < minSamples) continue;
-    points.push({ date: to.slice(0, 10), mean: Math.min(1, Math.max(0, mean)) });
+    const l = lecturaDe(row, minValidos);
+    if (!l || !l.to || new Date(l.to) < cutoff) continue;
+    points.push({ date: l.to.slice(0, 10), mean: l.mean, n: l.n, fraccionValida: l.fraccionValida });
   }
   return points.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -213,14 +224,6 @@ Deno.serve(async (req) => {
     const geometry = ringToGeoJsonPolygon(ring);
 
     const areaM2 = bboxAreaM2(ring);
-    // Para polígonos chicos (< 1 ha) aceptar 1 píxel.
-    // Para polígonos grandes (> 8 ha) exigir hasta 8 píxeles.
-    // Escala lineal entre 1 y 8 según área.
-    const MIN_SAMPLE_COUNT = areaM2 < 10_000
-      ? 1
-      : areaM2 < 80_000
-        ? Math.max(1, Math.floor(areaM2 / 10_000))
-        : 8;
 
     const windowDays = areaM2 < 50000 ? 180 : 120;
     const dateTo = new Date();
@@ -250,8 +253,14 @@ Deno.serve(async (req) => {
         },
         aggregationInterval: { of: "P10D" },
         evalscript: NDVI_EVALSCRIPT,
-        resx: 0.001,
-        resy: 0.001,
+        // ~10 m (resolución nativa de B04/B08) en grados WGS84.
+        resx: 0.0001,
+        resy: 0.0001,
+      },
+      calculations: {
+        default: {
+          statistics: { default: { percentiles: { k: [50] } } },
+        },
       },
     };
 
@@ -293,7 +302,7 @@ Deno.serve(async (req) => {
       }, 502);
     }
 
-    const picked = pickLatestNdviInterval(shJson.data, MIN_SAMPLE_COUNT);
+    const picked = pickLatestNdviInterval(shJson.data, PIXELES_VALIDOS_MIN);
     if (!picked) {
       return jsonResponse({
         ok: false,
@@ -304,9 +313,11 @@ Deno.serve(async (req) => {
     return jsonResponse({
       ok: true,
       meanNdvi: picked.mean,
-      intervalFrom: picked.intervalFrom,
-      intervalTo: picked.intervalTo,
-      history: buildNdviHistory(shJson.data, 90, MIN_SAMPLE_COUNT),
+      intervalFrom: picked.from,
+      intervalTo: picked.to,
+      nPixeles: picked.n,
+      fraccionValida: picked.fraccionValida,
+      history: buildNdviHistory(shJson.data, 90, PIXELES_VALIDOS_MIN),
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "UNKNOWN";
