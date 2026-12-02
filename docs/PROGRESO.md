@@ -1,6 +1,7 @@
 # Rotia — registro de avance (para retomar si se corta la sesión)
 
-Rama de trabajo: `bloque-h-asignacion-coordinada` (incluye bloques E–H). No se mergeó a `main`.
+Rama de trabajo: `bloque-h-asignacion-coordinada` (incluye bloques E–H). No se mergeó a `main` y **no está subida a GitHub** (solo local).
+Reglas para agentes (Claude Code y Cursor): `AGENTS.md`.
 Reglas: no tocar la base de producción, no desplegar, no gastar dinero.
 Tests: `CI=true npx react-scripts test --watchAll=false` · Build: `npm run build`
 Demo de UI sin login (solo desarrollo, datos sintéticos): `npm start` → `http://localhost:3000/?demo=1`
